@@ -20,6 +20,8 @@ jobs:
         run: |
           dotnet run --project portable/tests/Fixture.csproj --configuration Release -- quick.json
           dotnet run --project portable/tests/Fixture.csproj --configuration Release -- full.json --full
+          Write-Output ('FIXTURE_QUICK=' + (Get-Content quick.json -Raw | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress))
+          Write-Output ('FIXTURE_FULL=' + (Get-Content full.json -Raw | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress))
       - uses: actions/upload-artifact@v4
         with:
           name: portable-synthetic-json-only
