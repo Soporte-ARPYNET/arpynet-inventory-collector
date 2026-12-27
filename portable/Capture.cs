@@ -55,7 +55,7 @@ public static class Capture
         return new {
             cpuMaxMHz=Int(cpu,"MaxClockSpeed",100000),cpuSocket=Safe(Val(cpu,"SocketDesignation")),cpuL2KiB=Int(cpu,"L2CacheSize",100000000),cpuL3KiB=Int(cpu,"L3CacheSize",100000000),
             biosVendor=Safe(Val(bios,"Manufacturer")),smbiosMajor=Int(bios,"SMBIOSMajorVersion",255),smbiosMinor=Int(bios,"SMBIOSMinorVersion",255),
-            maximumRamGiB=Num(mem,"MaxCapacityEx",65536,1024*1024) is double ex&&ex>0?ex:null,memorySockets=Int(mem,"MemoryDevices",128),
+            maximumRamGiB=Num(mem,"MaxCapacityEx",65536,1024*1024) is double ex&&ex>0?(double?)ex:null,memorySockets=Int(mem,"MemoryDevices",128),
             windowsProductId=productId!=null&&Regex.IsMatch(productId,@"^[0-9]{5}-[0-9]{5}-[0-9]{5}-[A-Z0-9]{5}$",RegexOptions.IgnoreCase)?productId:null,
             osLanguage=Int(os,"OSLanguage",65535),osProductType=Int(os,"ProductType",3),osArchitecture=Safe(Val(os,"OSArchitecture",64)),
             graphics=gpu?.Select(x=>new{name=Safe(Val(x,"Name")),driverVersion=Safe(Val(x,"DriverVersion",64)),driverDate=Date(x,"DriverDate"),processor=Safe(Val(x,"VideoProcessor")),width=Int(x,"CurrentHorizontalResolution",32768),height=Int(x,"CurrentVerticalResolution",32768),refreshHz=Int(x,"CurrentRefreshRate",2000)}).Where(x=>x.name!=null).Distinct().Take(8).ToArray(),
