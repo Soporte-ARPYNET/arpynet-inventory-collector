@@ -1,0 +1,9 @@
+*.exe
+*.o
+/dist/
+/signed/
+/src/brand.ico
+*.json
+*.pfx
+*.pem
+*.key

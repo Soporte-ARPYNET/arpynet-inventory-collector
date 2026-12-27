@@ -1,0 +1,63 @@
+name: Build Windows collector and optional approved signing
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      sign:
+        description: Submit for SignPath signing after the project is approved and configured
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+  actions: read
+
+jobs:
+  build:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install open-source build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y g++-mingw-w64-x86-64-posix binutils-mingw-w64-x86-64 nlohmann-json3-dev
+      - name: Compile and test
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist "$RUNNER_TEMP/collector-include"
+          cp -a /usr/include/nlohmann "$RUNNER_TEMP/collector-include/"
+          cd src
+          base64 -d brand.ico.b64 > brand.ico
+          g++ -std=c++17 -I"$RUNNER_TEMP/collector-include" serial-test.cpp -o "$RUNNER_TEMP/serial-test"
+          "$RUNNER_TEMP/serial-test"
+          x86_64-w64-mingw32-windres --preprocessor=x86_64-w64-mingw32-gcc-posix --preprocessor-arg=-E --preprocessor-arg=-xc brand.rc -O coff -o "$RUNNER_TEMP/brand.o"
+          x86_64-w64-mingw32-g++-posix -std=c++17 -DUNICODE -D_UNICODE -D_WIN32_WINNT=0x0602 -I"$RUNNER_TEMP/collector-include" -Os -static -mwindows -municode native.cpp "$RUNNER_TEMP/brand.o" -o ../dist/ARPYNET-InventoryCollector.exe -lwbemuuid -lole32 -loleaut32 -lcomdlg32 -lgdi32 -luuid -ladvapi32 -lwtsapi32 -lnetapi32
+          sha256sum ../dist/ARPYNET-InventoryCollector.exe
+      - name: Store unsigned QA artifact
+        id: unsigned
+        uses: actions/upload-artifact@v4
+        with:
+          name: arpynet-inventory-collector-unsigned-qa
+          path: dist/ARPYNET-InventoryCollector.exe
+          if-no-files-found: error
+      - name: Submit approved signing request
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.sign == true && github.ref == 'refs/heads/main' }}
+        uses: signpath/github-action-submit-signing-request@v3
+        with:
+          api-token: ${{ secrets.SIGNPATH_API_TOKEN }}
+          organization-id: ${{ vars.SIGNPATH_ORGANIZATION_ID }}
+          project-slug: ${{ vars.SIGNPATH_PROJECT_SLUG }}
+          signing-policy-slug: ${{ vars.SIGNPATH_SIGNING_POLICY_SLUG }}
+          github-artifact-id: ${{ steps.unsigned.outputs.artifact-id }}
+          wait-for-completion: true
+          output-artifact-directory: signed
+      - name: Store signed artifact
+        if: ${{ github.event_name == 'workflow_dispatch' && inputs.sign == true && github.ref == 'refs/heads/main' }}
+        uses: actions/upload-artifact@v4
+        with:
+          name: arpynet-inventory-collector-signed
+          path: signed/
+          if-no-files-found: error
