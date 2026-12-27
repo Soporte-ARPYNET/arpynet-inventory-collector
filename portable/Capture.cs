@@ -6,8 +6,7 @@ namespace Arpynet.Portable;
 public sealed record Account(string domain,string username,string? displayName,object? sid,string source);
 public sealed record Software(string product,string? version);
 public sealed record ApplicationInfo(string name,string? version,string? publisher,string? installDate,string scope);
-public sealed record RemoteTool(string product,string? version);
-public sealed record ApplicationSet(bool available,bool truncated,IReadOnlyList<ApplicationInfo> items,IReadOnlyList<RemoteTool> remoteTools);
+public sealed record ApplicationSet(bool available,bool truncated,IReadOnlyList<ApplicationInfo> items);
 public interface IInventoryRead
 {
     IReadOnlyList<Dictionary<string,string?>>? Read(string className,string fields,string ns="CIMV2");
@@ -19,7 +18,7 @@ public interface IInventoryRead
 }
 public static class Capture
 {
-    public const string Version="1.0.7-portable";
+    public const string Version="1.0.8-portable";
     static string? Clean(string? s,int max=160) => string.IsNullOrWhiteSpace(s)||s.Trim().Length>max||s.Any(char.IsControl)?null:s.Trim();
     static string? Serial(string? s) {
         s=Clean(s); if(s is null)return null;
@@ -44,6 +43,26 @@ public static class Capture
         foreach(var (marker,label) in new[]{("VOLUME_KMSCLIENT","VOLUME_KMSCLIENT"),("VOLUME_MAK","VOLUME_MAK"),("OEM_DM","OEM_DM"),("OEM_COA","OEM_COA"),("OEM_SLP","OEM_SLP"),("RETAIL","RETAIL"),("TIMEBASED","TIMEBASED")})if(d.Contains(marker,StringComparison.Ordinal))return label;
         return null;
     }
+    static object EquipmentProfile(IInventoryRead source) {
+        var cpu=source.Read("Win32_Processor","MaxClockSpeed,SocketDesignation,L2CacheSize,L3CacheSize")?.FirstOrDefault();
+        var bios=source.Read("Win32_BIOS","Manufacturer,SMBIOSMajorVersion,SMBIOSMinorVersion")?.FirstOrDefault();
+        var mem=source.Read("Win32_PhysicalMemoryArray","MaxCapacityEx,MaxCapacity,MemoryDevices")?.FirstOrDefault();
+        var os=source.Read("Win32_OperatingSystem","SerialNumber,OSLanguage,ProductType,OSArchitecture")?.FirstOrDefault();
+        var gpu=source.Read("Win32_VideoController","Name,DriverVersion,DriverDate,VideoProcessor,CurrentHorizontalResolution,CurrentVerticalResolution,CurrentRefreshRate");
+        var audio=source.Read("Win32_SoundDevice","Name,Manufacturer,Status");
+        var batteries=source.Read("Win32_Battery","Name,Chemistry,DesignVoltage,Status");
+        var productId=Val(os,"SerialNumber",32);
+        return new {
+            cpuMaxMHz=Int(cpu,"MaxClockSpeed",100000),cpuSocket=Safe(Val(cpu,"SocketDesignation")),cpuL2KiB=Int(cpu,"L2CacheSize",100000000),cpuL3KiB=Int(cpu,"L3CacheSize",100000000),
+            biosVendor=Safe(Val(bios,"Manufacturer")),smbiosMajor=Int(bios,"SMBIOSMajorVersion",255),smbiosMinor=Int(bios,"SMBIOSMinorVersion",255),
+            maximumRamGiB=Num(mem,"MaxCapacityEx",65536,1024*1024) is double ex&&ex>0?ex:Num(mem,"MaxCapacity",65536,1024*1024),memorySockets=Int(mem,"MemoryDevices",128),
+            windowsProductId=productId!=null&&Regex.IsMatch(productId,@"^[0-9]{5}-[0-9]{5}-[0-9]{5}-[A-Z0-9]{5}$",RegexOptions.IgnoreCase)?productId:null,
+            osLanguage=Int(os,"OSLanguage",65535),osProductType=Int(os,"ProductType",3),osArchitecture=Safe(Val(os,"OSArchitecture",64)),
+            graphics=gpu?.Select(x=>new{name=Safe(Val(x,"Name")),driverVersion=Safe(Val(x,"DriverVersion",64)),driverDate=Date(x,"DriverDate"),processor=Safe(Val(x,"VideoProcessor")),width=Int(x,"CurrentHorizontalResolution",32768),height=Int(x,"CurrentVerticalResolution",32768),refreshHz=Int(x,"CurrentRefreshRate",2000)}).Where(x=>x.name!=null).Distinct().Take(8).ToArray(),
+            audio=audio?.Select(x=>new{name=Safe(Val(x,"Name")),manufacturer=Safe(Val(x,"Manufacturer")),status=Safe(Val(x,"Status",32))}).Where(x=>x.name!=null).Distinct().Take(16).ToArray(),
+            batteries=batteries?.Select(x=>new{name=Safe(Val(x,"Name")),chemistry=Int(x,"Chemistry",255),designMilliVolts=Int(x,"DesignVoltage",100000),status=Safe(Val(x,"Status",32))}).Where(x=>x.name!=null).Distinct().Take(8).ToArray()
+        };
+    }
     static object Details(IInventoryRead source)
     {
         var installed=source.Applications();
@@ -67,7 +86,7 @@ public static class Capture
         return new {
             applicationsAvailable=installed.available,applicationsTruncated=installed.truncated,applications=installed.items,
             licensesAvailable=licenses!=null||office!=null,licenses=lic,
-            remoteTools=installed.remoteTools,remoteIdentifiers=Array.Empty<object>(),
+            equipmentProfile=EquipmentProfile(source),
             networkAvailable=network!=null,networkAdapters=(network??[]).Select(x=>new {name=Safe(Val(x,"Name")),manufacturer=Safe(Val(x,"Manufacturer")),enabled=Flag(x,"NetEnabled"),speedMbps=Num(x,"Speed",10000000,1000000)}).Where(x=>x.name!=null).Distinct().Take(32),
             monitorsAvailable=monitors!=null,monitors=(monitors??[]).Select(x=>new {name=Safe(Val(x,"Name")),manufacturer=Safe(Val(x,"MonitorManufacturer")),width=Int(x,"ScreenWidth",32768),height=Int(x,"ScreenHeight",32768)}).Where(x=>x.name!=null).Distinct().Take(16),
             printersAvailable=printers!=null,printers=(printers??[]).Where(x=>Flag(x,"Local")==true&&Flag(x,"Network")==false).Select(x=>new {name=Safe(Val(x,"Name")),driver=Safe(Val(x,"DriverName"))}).Where(x=>x.name!=null&&!x.name.StartsWith(@"\\")).Distinct().Take(32),
@@ -129,7 +148,7 @@ public static class Capture
         if(serial is null)warnings.Add("serial_unavailable");if(uuid is null)warnings.Add("uuid_unavailable");if(manufacturer is null)warnings.Add("manufacturer_unavailable");
         var memTotal=Num(os,"TotalVisibleMemorySize",1e12);var memFree=Num(os,"FreePhysicalMemory",1e12);
         var payload=new {
-            schema="arpynet.inventory.capture",schemaVersion=7,collectorVersion=Version,captureId=id,capturedAtUtc=capturedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ",CultureInfo.InvariantCulture),mode=full?"full":"quick",
+            schema="arpynet.inventory.capture",schemaVersion=8,collectorVersion=Version,captureId=id,capturedAtUtc=capturedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ",CultureInfo.InvariantCulture),mode=full?"full":"quick",
             system=new {hostname=Clean(hostname)??throw new ArgumentException("hostname"),os=Val(os,"Caption")??"Windows",architecture="x64",manufacturer,model=Val(pc,"Model"),productName=Val(product,"Version"),serialNumber=serial,osBuild=Val(os,"BuildNumber"),osVersion=Val(os,"Version"),cpuModel=Val(cpu,"Name"),cpuCores=Int(cpu,"NumberOfCores",4096),cpuThreads=Int(cpu,"NumberOfLogicalProcessors",8192),ramInstalledGiB=Num(pc,"TotalPhysicalMemory",8192,1073741824),
                 disks=mappedDisks,
                 gpuModels=gpu.Select(x=>Val(x,"Name")).OfType<string>().Distinct().Take(2),

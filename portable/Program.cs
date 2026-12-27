@@ -1,7 +1,5 @@
 using System.Text;
 using System.Text.Json;
-using System.Text.Json.Nodes;
-using System.Text.RegularExpressions;
 using System.Drawing;
 using System.Windows.Forms;
 namespace Arpynet.Portable;
@@ -23,20 +21,17 @@ internal sealed class InventoryForm:Form {
     readonly DataGridView overview=Grid("Campo","Valor"),hardware=Grid("Componente","Detalle"),software=Grid("Programa","Versión","Editor","Instalación","Ámbito"),licenses=Grid("Producto","Edición","Activación","Canal","Gracia (min)","Clave parcial"),diagnostic=Grid("Indicador","Valor"),peripherals=Grid("Tipo","Identificación","Detalle");
     readonly Label softwareCount=new(){AutoSize=true,ForeColor=Muted,Text="Ejecute una captura completa."};
     readonly Label licenseNote=new(){AutoSize=true,ForeColor=Muted,Text="Canal y gracia si Windows los informa. La clave parcial no es necesariamente la OEM."};
-    readonly DataGridView remoteTools=Grid("Aplicación","Versión");
-    readonly TextBox anyDesk=new(){MaxLength=18,Width=180},rustDesk=new(){MaxLength=18,Width=180},teamViewer=new(){MaxLength=18,Width=180};
-    readonly CheckBox remoteConsent=new(){Text="Confirmo que tengo autorización y que los datos son solo IDs públicos de dispositivo.",AutoSize=true};
-    readonly Button applyRemote=new(){Text="Confirmar IDs para exportación",AutoSize=true,Enabled=false};
+
     JsonElement capture;string? json;bool busy;
     public InventoryForm() {
-        Text="ARPYNET · Inventory Collector 1.0.7 QA";ClientSize=new Size(1120,750);MinimumSize=new Size(760,540);StartPosition=FormStartPosition.CenterScreen;AutoScaleMode=AutoScaleMode.Dpi;
+        Text="ARPYNET · Inventory Collector 1.0.8 QA";ClientSize=new Size(1120,750);MinimumSize=new Size(760,540);StartPosition=FormStartPosition.CenterScreen;AutoScaleMode=AutoScaleMode.Dpi;
         Font=new Font("Segoe UI",10);BackColor=Surface;ForeColor=Ink;
         var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Margin=new Padding(0)};
         root.RowStyles.Add(new RowStyle(SizeType.Absolute,86));root.RowStyles.Add(new RowStyle(SizeType.Absolute,72));root.RowStyles.Add(new RowStyle(SizeType.Absolute,6));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,34));
         var header=new TableLayoutPanel{Dock=DockStyle.Fill,BackColor=Navy,Padding=new Padding(20,12,20,8),ColumnCount=2,RowCount=2};
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.Controls.Add(new Label{Text="ARPYNET  /  Inventario de equipos",ForeColor=Color.White,Font=new Font("Segoe UI",19,FontStyle.Bold),AutoSize=true},0,0);
-        header.Controls.Add(new Label{Text="Portable 1.0.7 · QA",ForeColor=Color.FromArgb(181,218,247),AutoSize=true,Anchor=AnchorStyles.Right},1,0);
+        header.Controls.Add(new Label{Text="Portable 1.0.8 · QA",ForeColor=Color.FromArgb(181,218,247),AutoSize=true,Anchor=AnchorStyles.Right},1,0);
         header.Controls.Add(new Label{Text="Captura local  •  Sin instalación  •  Exportación manual a TICKETZ",ForeColor=Color.FromArgb(200,214,228),AutoSize=true},0,1);
         root.Controls.Add(header,0,0);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true,Padding=new Padding(16,12,16,6),BackColor=Color.White};
@@ -46,35 +41,10 @@ internal sealed class InventoryForm:Form {
         bar.Controls.Add(new Label{Text="Tipo de captura",AutoSize=true,Padding=new Padding(0,7,0,0)});bar.Controls.Add(mode);bar.Controls.Add(collect);bar.Controls.Add(save);root.Controls.Add(bar,0,1);root.Controls.Add(progress,0,2);
         var summary=PanelFor(overview,summaryLine);tabs.TabPages.Add(Page("Resumen",summary));tabs.TabPages.Add(Page("Hardware",hardware));
         var softwarePanel=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(0,6,0,0)};softwarePanel.RowStyles.Add(new RowStyle(SizeType.Absolute,38));softwarePanel.RowStyles.Add(new RowStyle(SizeType.Absolute,28));softwarePanel.RowStyles.Add(new RowStyle(SizeType.Percent,100));softwarePanel.Controls.Add(search,0,0);softwarePanel.Controls.Add(softwareCount,0,1);softwarePanel.Controls.Add(software,0,2);tabs.TabPages.Add(Page("Software",softwarePanel));
-        tabs.TabPages.Add(Page("Licencias",PanelFor(licenses,licenseNote)));tabs.TabPages.Add(Page("Acceso remoto",RemotePanel()));tabs.TabPages.Add(Page("Diagnóstico",diagnostic));tabs.TabPages.Add(Page("Periféricos",peripherals));tabs.TabPages.Add(Page("JSON",raw));
+        tabs.TabPages.Add(Page("Licencias",PanelFor(licenses,licenseNote)));tabs.TabPages.Add(Page("Diagnóstico",diagnostic));tabs.TabPages.Add(Page("Periféricos",peripherals));tabs.TabPages.Add(Page("JSON",raw));
         var content=new Panel{Dock=DockStyle.Fill,Padding=new Padding(12,10,12,8)};content.Controls.Add(tabs);root.Controls.Add(content,0,3);
         var footer=new Panel{Dock=DockStyle.Fill,BackColor=Color.White,Padding=new Padding(16,7,8,0)};footer.Controls.Add(status);root.Controls.Add(footer,0,4);Controls.Add(root);
         collect.Click+=async (_,_)=>await Collect();save.Click+=(_,_)=>Save();search.TextChanged+=(_,_)=>PopulateSoftware();FormClosing+=(_,e)=>{if(busy)e.Cancel=true;};
-    }
-    Control RemotePanel(){
-        var panel=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=4};
-        panel.RowStyles.Add(new RowStyle(SizeType.Absolute,48));panel.RowStyles.Add(new RowStyle(SizeType.Percent,100));panel.RowStyles.Add(new RowStyle(SizeType.Absolute,126));panel.RowStyles.Add(new RowStyle(SizeType.Absolute,48));
-        panel.Controls.Add(new Label{Text="Inventario de aplicaciones instaladas. No se consultan sus archivos de configuración ni se inicia conexión.\nIDs opcionales: copie el ID visible en la aplicación autorizada; no introduzca contraseñas.",AutoSize=true,ForeColor=Muted},0,0);
-        panel.Controls.Add(remoteTools,0,1);
-        var inputs=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=2,RowCount=4,AutoScroll=true};inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute,150));inputs.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));
-        foreach(var (label,box,i) in new[]{("AnyDesk",anyDesk,0),("RustDesk",rustDesk,1),("TeamViewer",teamViewer,2)}){inputs.Controls.Add(new Label{Text=label,AutoSize=true},0,i);inputs.Controls.Add(box,1,i);}
-        inputs.Controls.Add(remoteConsent,0,3);inputs.SetColumnSpan(remoteConsent,2);panel.Controls.Add(inputs,0,2);
-        panel.Controls.Add(applyRemote,0,3);applyRemote.Click+=(_,_)=>ApplyRemote();return panel;
-    }
-    void ApplyRemote(){
-        if(json==null||busy||Get(Get(capture,"extended"),"details").ValueKind!=JsonValueKind.Object)return;
-        var ids=new List<object>();
-        foreach(var (name,box) in new[]{("AnyDesk",anyDesk),("RustDesk",rustDesk),("TeamViewer",teamViewer)}){
-            var value=box.Text.Trim().Replace(" ","");
-            if(value.Length==0)continue;
-            if(!Regex.IsMatch(value,@"^[0-9]{6,16}$")){MessageBox.Show("Introduzca únicamente el ID numérico visible de "+name+". No introduzca códigos de sesión.");return;}
-            ids.Add(new{product=name,deviceId=value,source="manual_confirmed"});
-        }
-        if(ids.Count>0&&!remoteConsent.Checked){MessageBox.Show("Confirme la autorización antes de incluir identificadores.");return;}
-        var node=JsonNode.Parse(json)!;node["extended"]!["details"]!["remoteIdentifiers"]=JsonSerializer.SerializeToNode(ids);
-        var next=node.ToJsonString();if(Encoding.UTF8.GetByteCount(next)>262144){MessageBox.Show("La captura supera el límite de tamaño.");return;}
-        json=next;using var doc=JsonDocument.Parse(json);capture=doc.RootElement.Clone();
-        raw.Text=JsonSerializer.Serialize(capture,new JsonSerializerOptions{WriteIndented=true});status.Text=ids.Count==0?"IDs omitidos de la exportación.":"IDs confirmados para exportación.";
     }
     static TabPage Page(string name,Control body){var p=new TabPage(name){BackColor=Color.White,Padding=new Padding(12)};body.Dock=DockStyle.Fill;p.Controls.Add(body);return p;}
     static Control PanelFor(Control main,Control head){var p=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2};p.RowStyles.Add(new RowStyle(SizeType.Absolute,40));p.RowStyles.Add(new RowStyle(SizeType.Percent,100));p.Controls.Add(head,0,0);p.Controls.Add(main,0,1);return p;}
@@ -91,11 +61,11 @@ internal sealed class InventoryForm:Form {
     static void Add(DataGridView g,params string[] values)=>g.Rows.Add(values.Cast<object>().ToArray());
     static string Activation(JsonElement j)=>Get(j,"status").ValueKind==JsonValueKind.Number?Get(j,"status").GetInt32() switch{0=>"Sin licencia",1=>"Activada",2=>"Periodo de gracia",3=>"Gracia adicional",4=>"Gracia no genuina",5=>"Notificación",6=>"Gracia extendida",_=>"No disponible"}:"No disponible";
     async Task Collect() {
-        if(busy)return;busy=true;collect.Enabled=save.Enabled=mode.Enabled=false;json=null;capture=default;foreach(var g in new[]{overview,hardware,software,licenses,diagnostic,peripherals,remoteTools})g.Rows.Clear();anyDesk.Clear();rustDesk.Clear();teamViewer.Clear();remoteConsent.Checked=false;applyRemote.Enabled=false;raw.Clear();progress.Visible=true;summaryLine.Text="Recopilando…";status.Text="Consultando información de Windows…";
+        if(busy)return;busy=true;collect.Enabled=save.Enabled=mode.Enabled=false;json=null;capture=default;foreach(var g in new[]{overview,hardware,software,licenses,diagnostic,peripherals})g.Rows.Clear();raw.Clear();progress.Visible=true;summaryLine.Text="Recopilando…";status.Text="Consultando información de Windows…";
         var full=mode.SelectedIndex==1;
         try{
             json=await Task.Run(()=>Arpynet.Portable.Capture.Build(new WindowsInventory(),Environment.MachineName,full,Guid.NewGuid(),DateTimeOffset.UtcNow));
-            using var doc=JsonDocument.Parse(json);capture=doc.RootElement.Clone();Populate();applyRemote.Enabled=full;save.Enabled=true;status.Text="Captura completa. Revise las secciones y guarde el JSON.";
+            using var doc=JsonDocument.Parse(json);capture=doc.RootElement.Clone();Populate();save.Enabled=true;status.Text="Captura completa. Revise las secciones y guarde el JSON.";
         }catch(Exception ex){summaryLine.Text="Captura no disponible";status.Text="No se pudo completar: "+ex.GetType().Name;json=null;}
         finally{busy=false;collect.Enabled=mode.Enabled=true;progress.Visible=false;}
     }
@@ -107,11 +77,18 @@ internal sealed class InventoryForm:Form {
         foreach(var ram in List(Get(sys,"ramModules")))Add(hardware,"Módulo RAM "+V(ram,"deviceLocator"),Mark(ram,"capacityGiB"," GiB")+" · "+V(ram,"manufacturer")+" · "+V(ram,"partNumber")+" · "+Mark(ram,"configuredSpeed"," MHz"));
         foreach(var d in List(Get(sys,"disks")))Add(hardware,"Disco "+V(d,"model"),Mark(d,"capacityGiB"," GiB")+" · "+V(d,"mediaType")+" · "+V(d,"busType")+" · Serie "+V(d,"serialNumber"));
         foreach(var d in List(Get(e,"volumes")))Add(hardware,"Volumen "+V(d,"drive"),Mark(d,"freeGiB"," GiB")+" libres / "+Mark(d,"capacityGiB"," GiB"));
+        var profile=Get(details,"equipmentProfile");
+        if(profile.ValueKind==JsonValueKind.Object){
+            foreach(var row in new[]{("Frecuencia máxima CPU",Mark(profile,"cpuMaxMHz"," MHz")),("Socket CPU",V(profile,"cpuSocket")),("Caché L2",Mark(profile,"cpuL2KiB"," KiB")),("Caché L3",Mark(profile,"cpuL3KiB"," KiB")),("Fabricante BIOS",V(profile,"biosVendor")),("SMBIOS",V(profile,"smbiosMajor")+"."+V(profile,"smbiosMinor")),("RAM máxima reportada",Mark(profile,"maximumRamGiB"," GiB")),("Ranuras memoria",V(profile,"memorySockets")),("Arquitectura Windows",V(profile,"osArchitecture")),("Idioma Windows (LCID)",V(profile,"osLanguage")),("Tipo Windows (1 PC / 2 DC / 3 servidor)",V(profile,"osProductType"))})Add(hardware,row.Item1,row.Item2);
+            foreach(var g in List(Get(profile,"graphics")))Add(hardware,"Gráficos "+V(g,"name"),"Controlador "+V(g,"driverVersion")+" · "+V(g,"driverDate")+" · Chip "+V(g,"processor")+" · "+V(g,"width")+" × "+V(g,"height")+" · "+Mark(g,"refreshHz"," Hz"));
+            foreach(var a in List(Get(profile,"audio")))Add(peripherals,"Audio",V(a,"name"),V(a,"manufacturer")+" · "+V(a,"status"));
+            foreach(var b in List(Get(profile,"batteries")))Add(peripherals,"Batería",V(b,"name"),"Química "+V(b,"chemistry")+" · "+Mark(b,"designMilliVolts"," mV")+" · "+V(b,"status"));
+            licenseNote.Text="ID de producto Windows (no es clave): "+V(profile,"windowsProductId")+" · Se muestran solo los caracteres de clave expuestos.";
+        }else licenseNote.Text="Ejecute una captura completa para ver información de licencias.";
         PopulateSoftware();
         foreach(var l in List(Get(details,"licenses")))Add(licenses,V(l,"product"),V(l,"name"),Activation(l),V(l,"channel"),V(l,"graceMinutes"),Get(l,"keySuffix").ValueKind==JsonValueKind.String?"•••••-"+V(l,"keySuffix"):"No disponible");
         if(licenses.Rows.Count==0)Add(licenses,"Windows / Office","No hay datos de activación expuestos","No disponible","No disponible","No disponible","No disponible");
-        foreach(var tool in List(Get(details,"remoteTools")))Add(remoteTools,V(tool,"product"),V(tool,"version"));
-        if(remoteTools.Rows.Count==0)Add(remoteTools,"No detectado / no disponible","Puede registrar un ID manual si corresponde.");
+
         foreach(var row in new[]{("Uso CPU",Mark(h,"cpuPercent"," %")),("Uso memoria",Mark(h,"memoryUsedPercent"," %")),("Disco libre",Mark(h,"diskFreePercent"," %")),("Batería",Mark(h,"batteryPercent"," %")),("Capacidad de diseño",Mark(h,"batteryDesignMWh"," mWh")),("Capacidad completa",Mark(h,"batteryFullMWh"," mWh")),("Ciclos batería",V(h,"batteryCycleCount")),("Antivirus",V(sec,"antivirusProducts")),("Defender activo",V(sec,"defenderAntivirusEnabled")),("Protección en tiempo real",V(sec,"defenderRealTimeProtectionEnabled")),("Secure Boot",V(e,"secureBootEnabled")),("TPM",V(e,"tpmEnabled")),("Actividad",Mark(e,"uptimeMinutes"," min")),("Windows build",V(sys,"osBuild")),("Actualizaciones KB",V(details,"updates"))})Add(diagnostic,row.Item1,row.Item2);
         foreach(var b in List(Get(e,"bitlocker")))Add(diagnostic,"BitLocker "+V(b,"drive"),V(b,"protectionStatus") switch{"1"=>"Protegido","0"=>"No protegido",_=>"No disponible"});
         foreach(var x in List(Get(details,"networkAdapters")))Add(peripherals,"Adaptador de red",V(x,"name"),V(x,"manufacturer")+" · "+Mark(x,"speedMbps"," Mbps")+" · Activo: "+V(x,"enabled"));

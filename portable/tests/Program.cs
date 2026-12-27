@@ -4,14 +4,15 @@ var mode=args.Contains("--full");
 var json=Capture.Build(new Fixture(),"PC-TEST-07",mode,Guid.Parse("f264b0a0-6980-4a68-82d6-41128f25998f"),new DateTimeOffset(2026,12,27,13,40,0,TimeSpan.Zero));
 using var doc=JsonDocument.Parse(json);
 var r=doc.RootElement;
-if(r.GetProperty("schemaVersion").GetInt32()!=7||r.GetProperty("system").GetProperty("serialNumber").ValueKind!=JsonValueKind.Null||r.GetProperty("identity").GetProperty("hardwareUuid").GetString()!="695d62cf-1234-4567-890a-112233445566"||r.GetProperty("extended").GetProperty("joinedDomain").GetString()!="qa.example"||r.GetProperty("domainIdentity").GetProperty("displayName").GetString()!="QA Person"||r.TryGetProperty("remoteAccess",out _)||r.TryGetProperty("remoteConsent",out _))throw new Exception("Capture contract failed");
+if(r.GetProperty("schemaVersion").GetInt32()!=8||r.GetProperty("system").GetProperty("serialNumber").ValueKind!=JsonValueKind.Null||r.GetProperty("identity").GetProperty("hardwareUuid").GetString()!="695d62cf-1234-4567-890a-112233445566"||r.GetProperty("extended").GetProperty("joinedDomain").GetString()!="qa.example"||r.GetProperty("domainIdentity").GetProperty("displayName").GetString()!="QA Person"||r.TryGetProperty("remoteAccess",out _)||r.TryGetProperty("remoteConsent",out _))throw new Exception("Capture contract failed");
 var details=r.GetProperty("extended").GetProperty("details");
-if(mode){if(details.GetProperty("applications").GetArrayLength()!=1||details.GetProperty("licenses")[0].GetProperty("keySuffix").GetString()!="ABCDE"||details.GetProperty("networkAdapters").GetArrayLength()!=1||details.GetProperty("updates").GetArrayLength()!=1||details.GetProperty("licenses")[0].GetProperty("channel").GetString()!="RETAIL"||details.GetProperty("remoteTools").GetArrayLength()!=1||details.GetProperty("remoteIdentifiers").GetArrayLength()!=0)throw new Exception("Expanded inventory contract failed");}else if(details.ValueKind!=JsonValueKind.Null)throw new Exception("Quick capture must omit expanded details");
+if(mode){if(details.GetProperty("applications").GetArrayLength()!=1||details.GetProperty("licenses")[0].GetProperty("keySuffix").GetString()!="ABCDE"||details.GetProperty("networkAdapters").GetArrayLength()!=1||details.GetProperty("updates").GetArrayLength()!=1||details.GetProperty("licenses")[0].GetProperty("channel").GetString()!="RETAIL"||details.TryGetProperty("remoteTools",out _)||details.TryGetProperty("remoteIdentifiers",out _)||details.GetProperty("equipmentProfile").GetProperty("cpuMaxMHz").GetInt32()!=3500)throw new Exception("Expanded inventory contract failed");}else if(details.ValueKind!=JsonValueKind.Null)throw new Exception("Quick capture must omit expanded details");
 if(args.Length>0&&args[0]!="--full")File.WriteAllText(args[0],json);else Console.WriteLine(json);
 sealed class Fixture:IInventoryRead {
     static Dictionary<string,string?> Row(params string[] values)=>values.Chunk(2).ToDictionary(x=>x[0],x=>(string?)x[1]);
     public IReadOnlyList<Dictionary<string,string?>>? Read(string c,string f,string ns="CIMV2")=>c switch {
         "Win32_ComputerSystem"=>[Row("Manufacturer","QA Manufacturer","Model","QA Model","Domain","qa.example","PartOfDomain","true","TotalPhysicalMemory","17179869184","PCSystemType","1")],
+        "Win32_Processor"=>[Row("MaxClockSpeed","3500","SocketDesignation","QA Socket","L2CacheSize","512","L3CacheSize","4096")],
         "Win32_BIOS"=>[Row("SerialNumber","DEFAULT STRING","SMBIOSBIOSVersion","QA BIOS")],
         "Win32_SystemEnclosure"=>[Row("SerialNumber","NONE")],
         "Win32_ComputerSystemProduct"=>[Row("UUID","695d62cf-1234-4567-890a-112233445566","IdentifyingNumber","UNKNOWN","Version","QA Workstation")],
@@ -23,7 +24,7 @@ sealed class Fixture:IInventoryRead {
         "Win32_QuickFixEngineering"=>[Row("HotFixID","KB1234567")],
         _=>null};
     public (bool,IReadOnlyList<Software>) Software()=>(true,[new("Microsoft Office","16.0")]);
-    public ApplicationSet Applications()=>new(true,false,[new("QA Office","16.0","QA Software","20261227","machine")],[new("RustDesk","1.0")]);
+    public ApplicationSet Applications()=>new(true,false,[new("QA Office","16.0","QA Software","20261227","machine")]);
     public Account? CurrentAccount(bool joined)=>new("QA","qa-user","QA Person",null,"active_directory");
     public long? UptimeMinutes=>null;public bool? SecureBoot=>null;
 }
