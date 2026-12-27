@@ -1,0 +1,84 @@
+using System.Globalization;
+using System.Text.Json;
+using System.Text.RegularExpressions;
+
+namespace Arpynet.Portable;
+public sealed record Account(string domain,string username,string? displayName,object? sid,string source);
+public sealed record Software(string product,string? version);
+public interface IInventoryRead
+{
+    IReadOnlyList<Dictionary<string,string?>>? Read(string className,string fields,string ns="CIMV2");
+    (bool Available, IReadOnlyList<Software> Items) Software();
+    Account? CurrentAccount(bool joined);
+    long? UptimeMinutes { get; }
+    bool? SecureBoot { get; }
+}
+public static class Capture
+{
+    public const string Version="1.0.5-portable";
+    static string? Clean(string? s,int max=160) => string.IsNullOrWhiteSpace(s)||s.Trim().Length>max||s.Any(char.IsControl)?null:s.Trim();
+    static string? Serial(string? s) {
+        s=Clean(s); if(s is null)return null;
+        var key=Regex.Replace(s.ToUpperInvariant(),"[^A-Z0-9]","");
+        return key.Length==0||new[]{"DEFAULTSTRING","TOBEFILLEDBYOEM","SYSTEMSERIALNUMBER","NOTSPECIFIED","NOTAPPLICABLE","UNKNOWN","NONE","NA","OEM","SERIALNUMBER","123456789","0123456789"}.Contains(key)||key.All(c=>c=='0')||key.All(c=>c=='F')?null:s;
+    }
+    static string? Uuid(string? s)=>Guid.TryParse(s,out var g)&&g!=Guid.Empty&&g!=Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff")?g.ToString("D"):null;
+    static string? Val(Dictionary<string,string?>? row,string key,int max=160)=>row!=null&&row.TryGetValue(key,out var v)?Clean(v,max):null;
+    static double? Num(Dictionary<string,string?>? row,string key,double max,double factor=1) =>
+        double.TryParse(Val(row,key),NumberStyles.Float,CultureInfo.InvariantCulture,out var n)&&double.IsFinite(n)&&n>=0&&n/factor<=max?Math.Round(n/factor,2):null;
+    static int? Int(Dictionary<string,string?>? row,string key,int max)=>int.TryParse(Val(row,key),NumberStyles.Integer,CultureInfo.InvariantCulture,out var n)&&n>=0&&n<=max?n:null;
+    static bool? Flag(Dictionary<string,string?>? row,string key)=>Val(row,key)?.ToLowerInvariant() switch {"true" or "1"=>true,"false" or "0"=>false,_=>null};
+    static string? Date(Dictionary<string,string?>? row,string key)=>Val(row,key) is string s&&Regex.IsMatch(s,@"^\d{14}\.\d{6}[+-]\d{3}$")?s:null;
+    static double? Percent(double? part,double? total)=>part is double p&&total is double t&&t>0&&p>=0&&p<=t?Math.Round(p/t*100,2):null;
+    static string? Drive(string? value)=>value is string s&&Regex.IsMatch(s,"^[A-Z]:$")?s:null;
+    public static string Build(IInventoryRead source,string hostname,bool full,Guid id,DateTimeOffset capturedAt)
+    {
+        var pc=source.Read("Win32_ComputerSystem","Manufacturer,Model,Domain,PartOfDomain,TotalPhysicalMemory,PCSystemType")?.FirstOrDefault();
+        var bios=source.Read("Win32_BIOS","SerialNumber,SMBIOSBIOSVersion,ReleaseDate")?.FirstOrDefault();
+        var product=source.Read("Win32_ComputerSystemProduct","UUID,Version,IdentifyingNumber")?.FirstOrDefault();
+        var board=source.Read("Win32_BaseBoard","Manufacturer,Product,SerialNumber")?.FirstOrDefault();
+        var chassis=Serial(Val(bios,"SerialNumber")) is null?source.Read("Win32_SystemEnclosure","SerialNumber")?.FirstOrDefault():null;
+        var serial=Serial(Val(bios,"SerialNumber"))??Serial(Val(chassis,"SerialNumber"))??Serial(Val(product,"IdentifyingNumber"));
+        var uuid=Uuid(Val(product,"UUID")); var manufacturer=Val(pc,"Manufacturer");
+        var os=source.Read("Win32_OperatingSystem","Caption,Version,BuildNumber,TotalVisibleMemorySize,FreePhysicalMemory,InstallDate,LastBootUpTime")?.FirstOrDefault();
+        var cpu=source.Read("Win32_Processor","Name,NumberOfCores,NumberOfLogicalProcessors")?.FirstOrDefault();
+        var ram=source.Read("Win32_PhysicalMemory","Capacity,Manufacturer,PartNumber,SerialNumber,DeviceLocator,SMBIOSMemoryType,ConfiguredClockSpeed")??[];
+        var disks=source.Read("Win32_DiskDrive","Model,Size,InterfaceType,SerialNumber,Manufacturer")??[];
+        var gpu=source.Read("Win32_VideoController","Name")??[];
+        var av=source.Read("AntiVirusProduct","displayName","SecurityCenter2");
+        var def=source.Read("MSFT_MpComputerStatus","AntivirusEnabled,RealTimeProtectionEnabled",@"Microsoft\Windows\Defender")?.FirstOrDefault();
+        var load=source.Read("Win32_PerfFormattedData_PerfOS_Processor","Name,PercentProcessorTime")?.FirstOrDefault(x=>Val(x,"Name")=="_Total");
+        var battery=source.Read("Win32_Battery","EstimatedChargeRemaining")?.FirstOrDefault();
+        var design=source.Read("BatteryStaticData","DesignedCapacity","wmi")?.FirstOrDefault();
+        var charge=source.Read("BatteryFullChargedCapacity","FullChargedCapacity","wmi")?.FirstOrDefault();
+        var cycles=source.Read("BatteryCycleCount","CycleCount","wmi")?.FirstOrDefault();
+        var slots=source.Read("Win32_PhysicalMemoryArray","MemoryDevices")?.FirstOrDefault();
+        var volumes=source.Read("Win32_LogicalDisk","DeviceID,DriveType,FileSystem,Size,FreeSpace");
+        var localVolumes=(volumes??[]).Where(x=>Int(x,"DriveType",6)==3&&Drive(Val(x,"DeviceID"))!=null).Take(16).ToArray();
+        var mainVolume=localVolumes.FirstOrDefault(x=>Val(x,"DeviceID")=="C:");
+        var tpm=full?source.Read("Win32_Tpm","IsEnabled_InitialValue",@"CIMV2\Security\MicrosoftTpm")?.FirstOrDefault():null;
+        var bl=full?source.Read("Win32_EncryptableVolume","DriveLetter,ProtectionStatus",@"CIMV2\Security\MicrosoftVolumeEncryption"):null;
+        var sw=full?source.Software():(false,(IReadOnlyList<Software>)Array.Empty<Software>());
+        var joined=Flag(pc,"PartOfDomain"); var account=source.CurrentAccount(joined==true);
+        var warnings=new List<string>{"some_fields_may_be_unavailable"};
+        if(serial is null)warnings.Add("serial_unavailable");if(uuid is null)warnings.Add("uuid_unavailable");if(manufacturer is null)warnings.Add("manufacturer_unavailable");
+        var memTotal=Num(os,"TotalVisibleMemorySize",1e12);var memFree=Num(os,"FreePhysicalMemory",1e12);
+        var payload=new {
+            schema="arpynet.inventory.capture",schemaVersion=5,collectorVersion=Version,captureId=id,capturedAtUtc=capturedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ",CultureInfo.InvariantCulture),mode=full?"full":"quick",
+            system=new {hostname=Clean(hostname)??throw new ArgumentException("hostname"),os=Val(os,"Caption")??"Windows",architecture="x64",manufacturer,model=Val(pc,"Model"),productName=Val(product,"Version"),serialNumber=serial,osBuild=Val(os,"BuildNumber"),osVersion=Val(os,"Version"),cpuModel=Val(cpu,"Name"),cpuCores=Int(cpu,"NumberOfCores",4096),cpuThreads=Int(cpu,"NumberOfLogicalProcessors",8192),ramInstalledGiB=Num(pc,"TotalPhysicalMemory",8192,1073741824),
+                disks=disks.Take(4).Select(x=>new {model=Val(x,"Model"),capacityGiB=Num(x,"Size",1e7,1073741824),interfaceType=Val(x,"InterfaceType",32),mediaType=(string?)null,busType=(string?)null,serialNumber=Serial(Val(x,"SerialNumber")),manufacturer=Val(x,"Manufacturer"),storageHealthStatus=(int?)null}),
+                gpuModels=gpu.Select(x=>Val(x,"Name")).OfType<string>().Distinct().Take(2),
+                ramModules=ram.Select(x=>new {capacityGiB=Num(x,"Capacity",8192,1073741824),manufacturer=Val(x,"Manufacturer"),partNumber=Val(x,"PartNumber"),serialNumber=Serial(Val(x,"SerialNumber")),deviceLocator=Val(x,"DeviceLocator"),smbiosMemoryType=Int(x,"SMBIOSMemoryType",255),configuredSpeed=Int(x,"ConfiguredClockSpeed",100000)}).Where(x=>x.capacityGiB>0).Take(32),
+                security=new {securityCenterAvailable=av!=null,antivirusProducts=(av??[]).Select(x=>Val(x,"displayName")).OfType<string>().Distinct().Take(8),defenderAntivirusEnabled=Flag(def,"AntivirusEnabled"),defenderRealTimeProtectionEnabled=Flag(def,"RealTimeProtectionEnabled"),partOfDomain=joined}},
+            health=new {cpuPercent=Num(load,"PercentProcessorTime",100),memoryUsedPercent=memTotal is double mt&&memFree is double mf?Percent(mt-mf,mt):null,diskFreePercent=Percent(Num(mainVolume,"FreeSpace",1e16),Num(mainVolume,"Size",1e16)),batteryPercent=Num(battery,"EstimatedChargeRemaining",100),batteryDesignMWh=Num(design,"DesignedCapacity",1000000),batteryFullMWh=Num(charge,"FullChargedCapacity",1000000),batteryCycleCount=Num(cycles,"CycleCount",100000)},
+            identity=new {hardwareUuid=uuid,biosVersion=Val(bios,"SMBIOSBIOSVersion")},domainIdentity=account,
+            extended=new {joinedDomain=joined==true?Val(pc,"Domain"):null,pcSystemType=Int(pc,"PCSystemType",255),deviceTypeHint=Int(pc,"PCSystemType",255) switch {1=>"desktop",2=>"laptop",3=>"workstation",4 or 5 or 7=>"server",_=>null},boardManufacturer=Val(board,"Manufacturer"),boardProduct=Val(board,"Product"),boardSerial=Serial(Val(board,"SerialNumber")),biosReleaseDate=Date(bios,"ReleaseDate"),osInstallDate=Date(os,"InstallDate"),lastBootDate=Date(os,"LastBootUpTime"),uptimeMinutes=source.UptimeMinutes,memorySlots=Int(slots,"MemoryDevices",128),
+                volumes=localVolumes.Select(x=>new {drive=Drive(Val(x,"DeviceID")),fileSystem=Val(x,"FileSystem",32),capacityGiB=Num(x,"Size",1e7,1073741824),freeGiB=Num(x,"FreeSpace",1e7,1073741824) is double free && Num(x,"Size",1e7,1073741824) is double cap && free<=cap ? free : (double?)null,freePercent=Percent(Num(x,"FreeSpace",1e16),Num(x,"Size",1e16))}),volumeQueryAvailable=volumes!=null,secureBootEnabled=source.SecureBoot,tpmEnabled=Flag(tpm,"IsEnabled_InitialValue"),
+                bitlocker=(bl??[]).Where(x=>Drive(Val(x,"DriveLetter"))!=null).Take(16).Select(x=>new {drive=Drive(Val(x,"DriveLetter")),protectionStatus=Int(x,"ProtectionStatus",2)}),bitlockerQueryAvailable=bl!=null,software=sw.Item2.Take(32),softwareQueryAvailable=sw.Item1},
+            warnings
+        };
+        var json=JsonSerializer.Serialize(payload,new JsonSerializerOptions{WriteIndented=true});
+        if(System.Text.Encoding.UTF8.GetByteCount(json)>65536)throw new InvalidOperationException("JSON exceeds allowed size");
+        return json;
+    }
+}
