@@ -20,7 +20,7 @@ public static class Capture
     static string? Serial(string? s) {
         s=Clean(s); if(s is null)return null;
         var key=Regex.Replace(s.ToUpperInvariant(),"[^A-Z0-9]","");
-        return key.Length==0||new[]{"DEFAULTSTRING","TOBEFILLEDBYOEM","SYSTEMSERIALNUMBER","NOTSPECIFIED","NOTAPPLICABLE","UNKNOWN","NONE","NA","OEM","SERIALNUMBER","123456789","0123456789"}.Contains(key)||key.All(c=>c=='0')||key.All(c=>c=='F')?null:s;
+        return key.Length==0||new[]{"DEFAULTSTRING","TOBEFILLEDBYOEM","SYSTEMSERIALNUMBER","NOTSPECIFIED","NOTAPPLICABLE","UNKNOWN","NONE","NA","OEM","SERIALNUMBER","123456789","0123456789","SINSERIE","NOAPLICA"}.Contains(key)||key.All(c=>c=='0')||key.All(c=>c=='F')?null:s;
     }
     static string? Uuid(string? s)=>Guid.TryParse(s,out var g)&&g!=Guid.Empty&&g!=Guid.Parse("ffffffff-ffff-ffff-ffff-ffffffffffff")?g.ToString("D"):null;
     static string? Val(Dictionary<string,string?>? row,string key,int max=160)=>row!=null&&row.TryGetValue(key,out var v)?Clean(v,max):null;
@@ -37,13 +37,35 @@ public static class Capture
         var bios=source.Read("Win32_BIOS","SerialNumber,SMBIOSBIOSVersion,ReleaseDate")?.FirstOrDefault();
         var product=source.Read("Win32_ComputerSystemProduct","UUID,Version,IdentifyingNumber")?.FirstOrDefault();
         var board=source.Read("Win32_BaseBoard","Manufacturer,Product,SerialNumber")?.FirstOrDefault();
-        var chassis=Serial(Val(bios,"SerialNumber")) is null?source.Read("Win32_SystemEnclosure","SerialNumber")?.FirstOrDefault():null;
-        var serial=Serial(Val(bios,"SerialNumber"))??Serial(Val(chassis,"SerialNumber"))??Serial(Val(product,"IdentifyingNumber"));
+        var serial=Serial(Val(bios,"SerialNumber"));
+        if(serial is null){
+            var alternates=(source.Read("Win32_SystemEnclosure","SerialNumber")??[]).Select(x=>Serial(Val(x,"SerialNumber"))).Append(Serial(Val(product,"IdentifyingNumber"))).OfType<string>().Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+            serial=alternates.Length==1?alternates[0]:null;
+        }
         var uuid=Uuid(Val(product,"UUID")); var manufacturer=Val(pc,"Manufacturer");
         var os=source.Read("Win32_OperatingSystem","Caption,Version,BuildNumber,TotalVisibleMemorySize,FreePhysicalMemory,InstallDate,LastBootUpTime")?.FirstOrDefault();
         var cpu=source.Read("Win32_Processor","Name,NumberOfCores,NumberOfLogicalProcessors")?.FirstOrDefault();
         var ram=source.Read("Win32_PhysicalMemory","Capacity,Manufacturer,PartNumber,SerialNumber,DeviceLocator,SMBIOSMemoryType,ConfiguredClockSpeed")??[];
-        var disks=source.Read("Win32_DiskDrive","Model,Size,InterfaceType,SerialNumber,Manufacturer")??[];
+        var disks=source.Read("Win32_DiskDrive","Index,Model,Size,InterfaceType,SerialNumber,Manufacturer")??[];
+        var physical=source.Read("MSFT_PhysicalDisk","FriendlyName,Size,MediaType,BusType,HealthStatus",@"Microsoft\Windows\Storage")??[];
+        var diskBus=source.Read("MSFT_Disk","Number,BusType",@"Microsoft\Windows\Storage")??[];
+        string[] buses=["","SCSI","ATAPI","ATA","IEEE 1394","","Fibre Channel","USB","RAID","iSCSI","SAS","SATA","SD","MMC","Virtual","File-backed virtual","Storage Spaces","NVMe","SCM","UFS"];
+        string Normalize(string? a)=>Regex.Replace(a??"","[^A-Za-z0-9]","").ToUpperInvariant();
+        var mappedDisks=disks.Select(x=>{
+            var size=Num(x,"Size",1e16);var model=Normalize(Val(x,"Model"));var index=Int(x,"Index",10000);
+            var bus=index.HasValue?Int(diskBus.FirstOrDefault(y=>Int(y,"Number",10000)==index),"BusType",19):null;
+            var matches=physical.Where(y=>size is double n&&n>0&&model.Length>0&&Normalize(Val(y,"FriendlyName"))==model&&Num(y,"Size",1e16) is double m&&Math.Abs(m-n)<=Math.Max(1048576,n*.01)).ToArray();
+            string? media=null;int? health=null;
+            if(matches.Length==1){
+                var pb=Int(matches[0],"BusType",19);if(bus is null or 0)bus=pb;
+                if(pb is null or 0||bus==pb){
+                    media=Int(matches[0],"MediaType",5) switch {3=>"HDD",4=>"SSD",5=>"SCM",_=>null};
+                    health=Int(matches[0],"HealthStatus",5);if(health is not (0 or 1 or 2 or 5))health=null;
+                }
+            }
+            return (Usb:bus==7||String.Equals(Val(x,"InterfaceType"),"USB",StringComparison.OrdinalIgnoreCase),
+                Disk:new {model=Val(x,"Model"),capacityGiB=Num(x,"Size",1e7,1073741824),interfaceType=Val(x,"InterfaceType",32),mediaType=media,busType=bus is int b&&b>0&&b<buses.Length&&buses[b].Length>0?buses[b]:null,serialNumber=Serial(Val(x,"SerialNumber")),manufacturer=Val(x,"Manufacturer"),storageHealthStatus=health});
+        }).Where(x=>!x.Usb).Take(4).Select(x=>x.Disk).ToArray();
         var gpu=source.Read("Win32_VideoController","Name")??[];
         var av=source.Read("AntiVirusProduct","displayName","SecurityCenter2");
         var def=source.Read("MSFT_MpComputerStatus","AntivirusEnabled,RealTimeProtectionEnabled",@"Microsoft\Windows\Defender")?.FirstOrDefault();
@@ -66,7 +88,7 @@ public static class Capture
         var payload=new {
             schema="arpynet.inventory.capture",schemaVersion=5,collectorVersion=Version,captureId=id,capturedAtUtc=capturedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ",CultureInfo.InvariantCulture),mode=full?"full":"quick",
             system=new {hostname=Clean(hostname)??throw new ArgumentException("hostname"),os=Val(os,"Caption")??"Windows",architecture="x64",manufacturer,model=Val(pc,"Model"),productName=Val(product,"Version"),serialNumber=serial,osBuild=Val(os,"BuildNumber"),osVersion=Val(os,"Version"),cpuModel=Val(cpu,"Name"),cpuCores=Int(cpu,"NumberOfCores",4096),cpuThreads=Int(cpu,"NumberOfLogicalProcessors",8192),ramInstalledGiB=Num(pc,"TotalPhysicalMemory",8192,1073741824),
-                disks=disks.Take(4).Select(x=>new {model=Val(x,"Model"),capacityGiB=Num(x,"Size",1e7,1073741824),interfaceType=Val(x,"InterfaceType",32),mediaType=(string?)null,busType=(string?)null,serialNumber=Serial(Val(x,"SerialNumber")),manufacturer=Val(x,"Manufacturer"),storageHealthStatus=(int?)null}),
+                disks=mappedDisks,
                 gpuModels=gpu.Select(x=>Val(x,"Name")).OfType<string>().Distinct().Take(2),
                 ramModules=ram.Select(x=>new {capacityGiB=Num(x,"Capacity",8192,1073741824),manufacturer=Val(x,"Manufacturer"),partNumber=Val(x,"PartNumber"),serialNumber=Serial(Val(x,"SerialNumber")),deviceLocator=Val(x,"DeviceLocator"),smbiosMemoryType=Int(x,"SMBIOSMemoryType",255),configuredSpeed=Int(x,"ConfiguredClockSpeed",100000)}).Where(x=>x.capacityGiB>0).Take(32),
                 security=new {securityCenterAvailable=av!=null,antivirusProducts=(av??[]).Select(x=>Val(x,"displayName")).OfType<string>().Distinct().Take(8),defenderAntivirusEnabled=Flag(def,"AntivirusEnabled"),defenderRealTimeProtectionEnabled=Flag(def,"RealTimeProtectionEnabled"),partOfDomain=joined}},
