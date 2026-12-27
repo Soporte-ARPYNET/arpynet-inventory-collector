@@ -9,3 +9,5 @@ The program is an interactive local inventory tool. It reads only specified equi
 - Authorized personnel should handle the JSON as confidential inventory information.
 
 Contact: soporte@arpynet.com.
+
+Full capture includes installed-program display metadata (machine and current account only), observed Windows/Office activation state and last five characters when exposed, physical network adapter metadata, local monitors/printers and Windows KB identifiers. It never reads full product keys, activation tokens, passwords, uninstall commands or installation paths. Remote support products are excluded from the software inventory. No account enumeration, network discovery or automatic upload. The selected operator can review and omit the full capture by using quick mode.

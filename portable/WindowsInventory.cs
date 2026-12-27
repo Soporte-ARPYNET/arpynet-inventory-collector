@@ -66,4 +66,44 @@ internal sealed class WindowsInventory:IInventoryRead
         }
         return (available,result.OrderBy(x=>x.product).ThenBy(x=>x.version).Take(32).ToArray());
     }
+    // Only display metadata, no uninstall strings, locations, registry blobs or keys.
+    public ApplicationSet Applications()
+    {
+        var rows=new HashSet<ApplicationInfo>();bool available=false,truncated=false;
+        static string? SafeValue(string? s,int max){
+            if(string.IsNullOrWhiteSpace(s)||s.Trim().Length>max||s.Any(char.IsControl)||Regex.IsMatch(s,@"\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}\b",RegexOptions.IgnoreCase))return null;
+            return s.Trim();
+        }
+        foreach(var pair in new[]{(RegistryHive.LocalMachine,RegistryView.Registry64,"machine"),(RegistryHive.LocalMachine,RegistryView.Registry32,"machine"),(RegistryHive.CurrentUser,RegistryView.Registry64,"currentUser"),(RegistryHive.CurrentUser,RegistryView.Registry32,"currentUser")}){
+            try{
+                using var hive=RegistryKey.OpenBaseKey(pair.Item1,pair.Item2);
+                using var uninstall=hive.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall",false);
+                if(uninstall==null)continue;
+                available=true;
+                var keys=uninstall.GetSubKeyNames();if(keys.Length>4096)truncated=true;
+                foreach(var key in keys.Take(4096)){
+                    try {
+                        using var item=uninstall.OpenSubKey(key,false);
+                        if(item==null||item.GetValue("SystemComponent") is int hidden&&hidden==1)continue;
+                        var name=SafeValue(item.GetValue("DisplayName") as string,160);
+                        if(name==null||new[]{"RustDesk","AnyDesk","TeamViewer"}.Any(x=>name.Contains(x,StringComparison.OrdinalIgnoreCase)))continue;
+                        var version=SafeValue(item.GetValue("DisplayVersion") as string,64);
+                        var publisher=SafeValue(item.GetValue("Publisher") as string,96);
+                        var dt=SafeValue(item.GetValue("InstallDate") as string,8);
+                        var date=dt!=null&&DateTime.TryParseExact(dt,"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.None,out _)?dt:null;
+                        rows.Add(new ApplicationInfo(name,version,publisher,date,pair.Item3));
+                        if(rows.Count>=4096){truncated=true;break;}
+                    }catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}catch(System.IO.IOException){}
+                }
+            }catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}catch(System.IO.IOException){}
+        }
+        var unique=rows.OrderBy(x=>x.name,StringComparer.OrdinalIgnoreCase).ThenBy(x=>x.version).ThenBy(x=>x.scope).ToArray();
+        var result=new List<ApplicationInfo>();int bytes=0;
+        foreach(var item in unique){
+            int size=System.Text.Encoding.UTF8.GetByteCount(System.Text.Json.JsonSerializer.Serialize(item))+1;
+            if(result.Count==512||bytes+size>150000){truncated=true;break;}
+            result.Add(item);bytes+=size;
+        }
+        return new ApplicationSet(available,truncated,result);
+    }
 }
