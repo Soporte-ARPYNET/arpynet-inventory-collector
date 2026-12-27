@@ -69,7 +69,7 @@ internal sealed class WindowsInventory:IInventoryRead
     // Only display metadata, no uninstall strings, locations, registry blobs or keys.
     public ApplicationSet Applications()
     {
-        var rows=new HashSet<ApplicationInfo>();bool available=false,truncated=false;
+        var rows=new HashSet<ApplicationInfo>();var remote=new HashSet<RemoteTool>();bool available=false,truncated=false;
         static string? SafeValue(string? s,int max){
             if(string.IsNullOrWhiteSpace(s)||s.Trim().Length>max||s.Any(char.IsControl)||Regex.IsMatch(s,@"\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}\b",RegexOptions.IgnoreCase))return null;
             return s.Trim();
@@ -86,8 +86,11 @@ internal sealed class WindowsInventory:IInventoryRead
                         using var item=uninstall.OpenSubKey(key,false);
                         if(item==null||item.GetValue("SystemComponent") is int hidden&&hidden==1)continue;
                         var name=SafeValue(item.GetValue("DisplayName") as string,160);
-                        if(name==null||new[]{"RustDesk","AnyDesk","TeamViewer"}.Any(x=>name.Contains(x,StringComparison.OrdinalIgnoreCase)))continue;
+                        if(name==null)continue;
                         var version=SafeValue(item.GetValue("DisplayVersion") as string,64);
+                        var remoteProduct=new[]{"RustDesk","AnyDesk","TeamViewer"}.FirstOrDefault(x=>name.StartsWith(x,StringComparison.OrdinalIgnoreCase));
+                        if(remoteProduct!=null){remote.Add(new RemoteTool(remoteProduct,version!=null&&Regex.IsMatch(version,@"^[A-Za-z0-9. _+\-]{1,64}$")?version:null));continue;}
+                        if(new[]{"RustDesk","AnyDesk","TeamViewer"}.Any(x=>name.Contains(x,StringComparison.OrdinalIgnoreCase)))continue;
                         var publisher=SafeValue(item.GetValue("Publisher") as string,96);
                         var dt=SafeValue(item.GetValue("InstallDate") as string,8);
                         var date=dt!=null&&DateTime.TryParseExact(dt,"yyyyMMdd",CultureInfo.InvariantCulture,DateTimeStyles.None,out _)?dt:null;
@@ -104,6 +107,6 @@ internal sealed class WindowsInventory:IInventoryRead
             if(result.Count==512||bytes+size>150000){truncated=true;break;}
             result.Add(item);bytes+=size;
         }
-        return new ApplicationSet(available,truncated,result);
+        return new ApplicationSet(available,truncated,result,remote.OrderBy(x=>x.product).ThenBy(x=>x.version).Take(12).ToArray());
     }
 }

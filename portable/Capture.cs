@@ -6,7 +6,8 @@ namespace Arpynet.Portable;
 public sealed record Account(string domain,string username,string? displayName,object? sid,string source);
 public sealed record Software(string product,string? version);
 public sealed record ApplicationInfo(string name,string? version,string? publisher,string? installDate,string scope);
-public sealed record ApplicationSet(bool available,bool truncated,IReadOnlyList<ApplicationInfo> items);
+public sealed record RemoteTool(string product,string? version);
+public sealed record ApplicationSet(bool available,bool truncated,IReadOnlyList<ApplicationInfo> items,IReadOnlyList<RemoteTool> remoteTools);
 public interface IInventoryRead
 {
     IReadOnlyList<Dictionary<string,string?>>? Read(string className,string fields,string ns="CIMV2");
@@ -18,7 +19,7 @@ public interface IInventoryRead
 }
 public static class Capture
 {
-    public const string Version="1.0.6-portable";
+    public const string Version="1.0.7-portable";
     static string? Clean(string? s,int max=160) => string.IsNullOrWhiteSpace(s)||s.Trim().Length>max||s.Any(char.IsControl)?null:s.Trim();
     static string? Serial(string? s) {
         s=Clean(s); if(s is null)return null;
@@ -38,11 +39,20 @@ public static class Capture
         var text=Clean(value,max);
         return text is not null&&!Regex.IsMatch(text,@"\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}\b",RegexOptions.IgnoreCase)?text:null;
     }
+    static string? Channel(string? value) {
+        var d=value?.ToUpperInvariant()??"";
+        foreach(var (marker,label) in new[]{("VOLUME_KMSCLIENT","VOLUME_KMSCLIENT"),("VOLUME_MAK","VOLUME_MAK"),("OEM_DM","OEM_DM"),("OEM_COA","OEM_COA"),("OEM_SLP","OEM_SLP"),("RETAIL","RETAIL"),("TIMEBASED","TIMEBASED")})if(d.Contains(marker,StringComparison.Ordinal))return label;
+        return null;
+    }
     static object Details(IInventoryRead source)
     {
         var installed=source.Applications();
-        var licenses=source.Read("SoftwareLicensingProduct WHERE PartialProductKey IS NOT NULL","Name,ApplicationID,LicenseStatus,PartialProductKey");
-        var office=source.Read("OfficeSoftwareProtectionProduct WHERE PartialProductKey IS NOT NULL","Name,LicenseStatus,PartialProductKey");
+        var licenses=source.Read("SoftwareLicensingProduct WHERE PartialProductKey IS NOT NULL","Name,ApplicationID,LicenseStatus,PartialProductKey,Description,GracePeriodRemaining")??source.Read("SoftwareLicensingProduct WHERE PartialProductKey IS NOT NULL","Name,ApplicationID,LicenseStatus,PartialProductKey");
+        if(!(licenses??[]).Any(x=>Val(x,"ApplicationID")?.Equals("55c92734-d682-4d71-983e-d6ec3f16059f",StringComparison.OrdinalIgnoreCase)==true)){
+            var active=source.Read("SoftwareLicensingProduct WHERE ApplicationID='55c92734-d682-4d71-983e-d6ec3f16059f' AND LicenseStatus=1","Name,ApplicationID,LicenseStatus,PartialProductKey,Description,GracePeriodRemaining");
+            if(active!=null)licenses=(licenses??[]).Concat(active).ToArray();
+        }
+        var office=source.Read("OfficeSoftwareProtectionProduct WHERE PartialProductKey IS NOT NULL","Name,LicenseStatus,PartialProductKey,Description,GracePeriodRemaining")??source.Read("OfficeSoftwareProtectionProduct WHERE PartialProductKey IS NOT NULL","Name,LicenseStatus,PartialProductKey");
         var network=source.Read("Win32_NetworkAdapter WHERE PhysicalAdapter=True","Name,Manufacturer,NetEnabled,Speed");
         var monitors=source.Read("Win32_DesktopMonitor","Name,MonitorManufacturer,ScreenWidth,ScreenHeight");
         var printers=source.Read("Win32_Printer WHERE Local=True AND Network=False","Name,DriverName,Local,Network");
@@ -51,12 +61,13 @@ public static class Capture
             "55c92734-d682-4d71-983e-d6ec3f16059f"=>"Windows",
             "0ff1ce15-a989-479d-af46-f275c6370663"=>"Office",_=>null})).Concat((office??[]).Select(x=>(x,product:(string?)"Office")));
         var lic=licRows.Where(v=>v.product!=null).Select(v=>new {
-            product=v.product,name=Safe(Val(v.x,"Name")),status=Int(v.x,"LicenseStatus",6),
+            product=v.product,name=Safe(Val(v.x,"Name")),status=Int(v.x,"LicenseStatus",6),channel=Channel(Val(v.x,"Description",512)),graceMinutes=Int(v.x,"GracePeriodRemaining",5256000),
             keySuffix=Val(v.x,"PartialProductKey",5) is string k&&Regex.IsMatch(k,"^[A-Z0-9]{5}$",RegexOptions.IgnoreCase)?k.ToUpperInvariant():null
-        }).Where(v=>v.name!=null&&v.keySuffix!=null).Distinct().Take(32).ToArray();
+        }).Where(v=>v.name!=null&&(v.keySuffix!=null||v.status==1)).Distinct().Take(32).ToArray();
         return new {
             applicationsAvailable=installed.available,applicationsTruncated=installed.truncated,applications=installed.items,
             licensesAvailable=licenses!=null||office!=null,licenses=lic,
+            remoteTools=installed.remoteTools,remoteIdentifiers=Array.Empty<object>(),
             networkAvailable=network!=null,networkAdapters=(network??[]).Select(x=>new {name=Safe(Val(x,"Name")),manufacturer=Safe(Val(x,"Manufacturer")),enabled=Flag(x,"NetEnabled"),speedMbps=Num(x,"Speed",10000000,1000000)}).Where(x=>x.name!=null).Distinct().Take(32),
             monitorsAvailable=monitors!=null,monitors=(monitors??[]).Select(x=>new {name=Safe(Val(x,"Name")),manufacturer=Safe(Val(x,"MonitorManufacturer")),width=Int(x,"ScreenWidth",32768),height=Int(x,"ScreenHeight",32768)}).Where(x=>x.name!=null).Distinct().Take(16),
             printersAvailable=printers!=null,printers=(printers??[]).Where(x=>Flag(x,"Local")==true&&Flag(x,"Network")==false).Select(x=>new {name=Safe(Val(x,"Name")),driver=Safe(Val(x,"DriverName"))}).Where(x=>x.name!=null&&!x.name.StartsWith(@"\\")).Distinct().Take(32),
@@ -118,7 +129,7 @@ public static class Capture
         if(serial is null)warnings.Add("serial_unavailable");if(uuid is null)warnings.Add("uuid_unavailable");if(manufacturer is null)warnings.Add("manufacturer_unavailable");
         var memTotal=Num(os,"TotalVisibleMemorySize",1e12);var memFree=Num(os,"FreePhysicalMemory",1e12);
         var payload=new {
-            schema="arpynet.inventory.capture",schemaVersion=6,collectorVersion=Version,captureId=id,capturedAtUtc=capturedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ",CultureInfo.InvariantCulture),mode=full?"full":"quick",
+            schema="arpynet.inventory.capture",schemaVersion=7,collectorVersion=Version,captureId=id,capturedAtUtc=capturedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ",CultureInfo.InvariantCulture),mode=full?"full":"quick",
             system=new {hostname=Clean(hostname)??throw new ArgumentException("hostname"),os=Val(os,"Caption")??"Windows",architecture="x64",manufacturer,model=Val(pc,"Model"),productName=Val(product,"Version"),serialNumber=serial,osBuild=Val(os,"BuildNumber"),osVersion=Val(os,"Version"),cpuModel=Val(cpu,"Name"),cpuCores=Int(cpu,"NumberOfCores",4096),cpuThreads=Int(cpu,"NumberOfLogicalProcessors",8192),ramInstalledGiB=Num(pc,"TotalPhysicalMemory",8192,1073741824),
                 disks=mappedDisks,
                 gpuModels=gpu.Select(x=>Val(x,"Name")).OfType<string>().Distinct().Take(2),

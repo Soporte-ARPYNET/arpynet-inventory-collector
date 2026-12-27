@@ -11,3 +11,5 @@ The program is an interactive local inventory tool. It reads only specified equi
 Contact: soporte@arpynet.com.
 
 Full capture includes installed-program display metadata (machine and current account only), observed Windows/Office activation state and last five characters when exposed, physical network adapter metadata, local monitors/printers and Windows KB identifiers. It never reads full product keys, activation tokens, passwords, uninstall commands or installation paths. Remote support products are excluded from the software inventory. No account enumeration, network discovery or automatic upload. The selected operator can review and omit the full capture by using quick mode.
+
+1.0.7: Remote support software names and display versions are observed only through the operating system's installed application list. Optional public numeric device identifiers are entered and explicitly confirmed by the authorized technician, never obtained from app configuration. No remote connections are made. Full keys, passwords and session codes remain excluded.
