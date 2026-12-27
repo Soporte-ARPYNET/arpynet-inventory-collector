@@ -18,20 +18,20 @@ internal sealed class InventoryForm:Form {
     readonly TabControl tabs=new(){Dock=DockStyle.Fill,Padding=new Point(16,7)};
     readonly TextBox search=new(){PlaceholderText="Buscar por nombre, versión o editor…",Dock=DockStyle.Top};
     readonly TextBox raw=new(){Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,Dock=DockStyle.Fill,WordWrap=false,Font=new Font("Consolas",10)};
-    readonly DataGridView overview=Grid("Campo","Valor"),hardware=Grid("Componente","Detalle"),software=Grid("Programa","Versión","Editor","Instalación","Ámbito"),licenses=Grid("Producto","Edición","Activación","Canal","Gracia (min)","Clave parcial"),diagnostic=Grid("Indicador","Valor"),peripherals=Grid("Tipo","Identificación","Detalle");
+    readonly DataGridView overview=Grid("Campo","Valor"),hardware=Grid("Componente","Detalle"),software=Grid("Programa","Versión","Editor","Instalación","Ámbito"),licenses=Grid("Producto","Edición","Activación","Canal","Gracia (min)","Clave parcial"),diagnostic=Grid("Indicador","Valor"),peripherals=Grid("Tipo","Identificación","Detalle"),network=Grid("Adaptador","Propiedad","Valor");
     readonly Label softwareCount=new(){AutoSize=true,ForeColor=Muted,Text="Ejecute una captura completa."};
     readonly Label licenseNote=new(){AutoSize=true,ForeColor=Muted,Text="Canal y gracia si Windows los informa. La clave parcial no es necesariamente la OEM."};
 
     JsonElement capture;string? json;bool busy;
     public InventoryForm() {
-        Text="ARPYNET · Inventory Collector 1.0.8 QA";ClientSize=new Size(1120,750);MinimumSize=new Size(760,540);StartPosition=FormStartPosition.CenterScreen;AutoScaleMode=AutoScaleMode.Dpi;
+        Text="ARPYNET · Inventory Collector 1.0.9 QA";ClientSize=new Size(1120,750);MinimumSize=new Size(760,540);StartPosition=FormStartPosition.CenterScreen;AutoScaleMode=AutoScaleMode.Dpi;
         Font=new Font("Segoe UI",10);BackColor=Surface;ForeColor=Ink;
         var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Margin=new Padding(0)};
         root.RowStyles.Add(new RowStyle(SizeType.Absolute,86));root.RowStyles.Add(new RowStyle(SizeType.Absolute,72));root.RowStyles.Add(new RowStyle(SizeType.Absolute,6));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,34));
         var header=new TableLayoutPanel{Dock=DockStyle.Fill,BackColor=Navy,Padding=new Padding(20,12,20,8),ColumnCount=2,RowCount=2};
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.Controls.Add(new Label{Text="ARPYNET  /  Inventario de equipos",ForeColor=Color.White,Font=new Font("Segoe UI",19,FontStyle.Bold),AutoSize=true},0,0);
-        header.Controls.Add(new Label{Text="Portable 1.0.8 · QA",ForeColor=Color.FromArgb(181,218,247),AutoSize=true,Anchor=AnchorStyles.Right},1,0);
+        header.Controls.Add(new Label{Text="Portable 1.0.9 · QA",ForeColor=Color.FromArgb(181,218,247),AutoSize=true,Anchor=AnchorStyles.Right},1,0);
         header.Controls.Add(new Label{Text="Captura local  •  Sin instalación  •  Exportación manual a TICKETZ",ForeColor=Color.FromArgb(200,214,228),AutoSize=true},0,1);
         root.Controls.Add(header,0,0);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true,Padding=new Padding(16,12,16,6),BackColor=Color.White};
@@ -41,7 +41,7 @@ internal sealed class InventoryForm:Form {
         bar.Controls.Add(new Label{Text="Tipo de captura",AutoSize=true,Padding=new Padding(0,7,0,0)});bar.Controls.Add(mode);bar.Controls.Add(collect);bar.Controls.Add(save);root.Controls.Add(bar,0,1);root.Controls.Add(progress,0,2);
         var summary=PanelFor(overview,summaryLine);tabs.TabPages.Add(Page("Resumen",summary));tabs.TabPages.Add(Page("Hardware",hardware));
         var softwarePanel=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(0,6,0,0)};softwarePanel.RowStyles.Add(new RowStyle(SizeType.Absolute,38));softwarePanel.RowStyles.Add(new RowStyle(SizeType.Absolute,28));softwarePanel.RowStyles.Add(new RowStyle(SizeType.Percent,100));softwarePanel.Controls.Add(search,0,0);softwarePanel.Controls.Add(softwareCount,0,1);softwarePanel.Controls.Add(software,0,2);tabs.TabPages.Add(Page("Software",softwarePanel));
-        tabs.TabPages.Add(Page("Licencias",PanelFor(licenses,licenseNote)));tabs.TabPages.Add(Page("Diagnóstico",diagnostic));tabs.TabPages.Add(Page("Periféricos",peripherals));tabs.TabPages.Add(Page("JSON",raw));
+        tabs.TabPages.Add(Page("Licencias",PanelFor(licenses,licenseNote)));tabs.TabPages.Add(Page("Diagnóstico",diagnostic));tabs.TabPages.Add(Page("Red",network));tabs.TabPages.Add(Page("Periféricos",peripherals));tabs.TabPages.Add(Page("JSON",raw));
         var content=new Panel{Dock=DockStyle.Fill,Padding=new Padding(12,10,12,8)};content.Controls.Add(tabs);root.Controls.Add(content,0,3);
         var footer=new Panel{Dock=DockStyle.Fill,BackColor=Color.White,Padding=new Padding(16,7,8,0)};footer.Controls.Add(status);root.Controls.Add(footer,0,4);Controls.Add(root);
         collect.Click+=async (_,_)=>await Collect();save.Click+=(_,_)=>Save();search.TextChanged+=(_,_)=>PopulateSoftware();FormClosing+=(_,e)=>{if(busy)e.Cancel=true;};
@@ -61,7 +61,7 @@ internal sealed class InventoryForm:Form {
     static void Add(DataGridView g,params string[] values)=>g.Rows.Add(values.Cast<object>().ToArray());
     static string Activation(JsonElement j)=>Get(j,"status").ValueKind==JsonValueKind.Number?Get(j,"status").GetInt32() switch{0=>"Sin licencia",1=>"Activada",2=>"Periodo de gracia",3=>"Gracia adicional",4=>"Gracia no genuina",5=>"Notificación",6=>"Gracia extendida",_=>"No disponible"}:"No disponible";
     async Task Collect() {
-        if(busy)return;busy=true;collect.Enabled=save.Enabled=mode.Enabled=false;json=null;capture=default;foreach(var g in new[]{overview,hardware,software,licenses,diagnostic,peripherals})g.Rows.Clear();raw.Clear();progress.Visible=true;summaryLine.Text="Recopilando…";status.Text="Consultando información de Windows…";
+        if(busy)return;busy=true;collect.Enabled=save.Enabled=mode.Enabled=false;json=null;capture=default;foreach(var g in new[]{overview,hardware,software,licenses,diagnostic,peripherals,network})g.Rows.Clear();raw.Clear();progress.Visible=true;summaryLine.Text="Recopilando…";status.Text="Consultando información de Windows…";
         var full=mode.SelectedIndex==1;
         try{
             json=await Task.Run(()=>Arpynet.Portable.Capture.Build(new WindowsInventory(),Environment.MachineName,full,Guid.NewGuid(),DateTimeOffset.UtcNow));
@@ -85,6 +85,25 @@ internal sealed class InventoryForm:Form {
             foreach(var b in List(Get(profile,"batteries")))Add(peripherals,"Batería",V(b,"name"),"Química "+V(b,"chemistry")+" · "+Mark(b,"designMilliVolts"," mV")+" · "+V(b,"status"));
             licenseNote.Text="ID de producto Windows (no es clave): "+V(profile,"windowsProductId")+" · Se muestran solo los caracteres de clave expuestos.";
         }else licenseNote.Text="Ejecute una captura completa para ver información de licencias.";
+        var config=Get(details,"windowsConfiguration");
+        foreach(var row in new[]{("Versión Windows (DisplayVersion)",V(config,"displayVersion")),("Edición Windows",V(config,"editionId")),("Tipo de instalación",V(config,"installationType")),("Revisión de compilación (UBR)",V(config,"updateBuildRevision")),("Zona horaria",V(config,"timeZone"))})Add(overview,row.Item1,row.Item2);
+        var net=Get(details,"networkConfig");
+        foreach(var n in List(Get(net,"interfaces"))){
+            var name=V(n,"name");
+            Add(network,name,"Adaptador / tipo",V(n,"description")+" · "+V(n,"type"));
+            Add(network,name,"Estado / velocidad",V(n,"status")+" · "+Mark(n,"speedMbps"," Mbps"));
+            Add(network,name,"Dirección MAC",V(n,"mac"));
+            Add(network,name,"IP / prefijo",string.Join(", ",List(Get(n,"addresses")).Select(a=>V(a,"address")+"/"+V(a,"prefixLength"))) is string ips&&ips.Length>0?ips:"Sin IP reportada");
+            Add(network,name,"Puerta de enlace",V(n,"gateways"));Add(network,name,"DNS",V(n,"dnsServers"));
+            Add(network,name,"DHCP IPv4",V(n,"dhcpEnabled"));Add(network,name,"MTU IPv4",V(n,"mtu"));
+        }
+        if(network.Rows.Count==0)Add(network,"Red","Consulta",V(net,"available")=="Sí"?"Sin interfaces registradas":"No disponible; ejecute captura completa");
+        if(Get(net,"truncated").ValueKind==JsonValueKind.True)Add(network,"Red","Cobertura","Se alcanzó el límite de interfaces o direcciones.");
+        var dev=Get(details,"localDeviceProfile");
+        foreach(var x in List(Get(dev,"devices")))Add(peripherals,V(x,"category"),V(x,"name"),V(x,"manufacturer")+" · "+V(x,"status")+" · Código "+V(x,"errorCode"));
+        foreach(var x in List(Get(dev,"monitorIdentities")))Add(peripherals,"Monitor EDID",V(x,"name"),V(x,"manufacturer")+" · Modelo "+V(x,"modelCode")+" · Serie "+V(x,"serial")+" · Año "+V(x,"year"));
+        foreach(var x in List(Get(dev,"drivers")))Add(peripherals,"Controlador "+V(x,"category"),V(x,"name"),V(x,"version")+" · "+V(x,"manufacturer")+" · Firmado: "+V(x,"signed"));
+        if(Get(dev,"devicesTruncated").ValueKind==JsonValueKind.True||Get(dev,"driversTruncated").ValueKind==JsonValueKind.True)Add(peripherals,"Cobertura","Lista parcial","Se alcanzó el límite de dispositivos/controladores.");
         PopulateSoftware();
         foreach(var l in List(Get(details,"licenses")))Add(licenses,V(l,"product"),V(l,"name"),Activation(l),V(l,"channel"),V(l,"graceMinutes"),Get(l,"keySuffix").ValueKind==JsonValueKind.String?"•••••-"+V(l,"keySuffix"):"No disponible");
         if(licenses.Rows.Count==0)Add(licenses,"Windows / Office","No hay datos de activación expuestos","No disponible","No disponible","No disponible","No disponible");

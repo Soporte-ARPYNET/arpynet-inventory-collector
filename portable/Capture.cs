@@ -7,18 +7,24 @@ public sealed record Account(string domain,string username,string? displayName,o
 public sealed record Software(string product,string? version);
 public sealed record ApplicationInfo(string name,string? version,string? publisher,string? installDate,string scope);
 public sealed record ApplicationSet(bool available,bool truncated,IReadOnlyList<ApplicationInfo> items);
+public sealed record LocalAddress(string address,int prefixLength);
+public sealed record LocalNetworkInterface(string name,string? description,string type,string status,string? mac,double? speedMbps,bool configurationAvailable,bool? dhcpEnabled,int? mtu,IReadOnlyList<LocalAddress> addresses,IReadOnlyList<string> gateways,IReadOnlyList<string> dnsServers);
+public sealed record LocalNetwork(bool available,bool truncated,IReadOnlyList<LocalNetworkInterface> interfaces);
+public sealed record WindowsSettings(string? displayVersion,string? editionId,string? installationType,int? updateBuildRevision,string? timeZone);
 public interface IInventoryRead
 {
     IReadOnlyList<Dictionary<string,string?>>? Read(string className,string fields,string ns="CIMV2");
     (bool Available, IReadOnlyList<Software> Items) Software();
     ApplicationSet Applications();
+    LocalNetwork NetworkSettings();
+    WindowsSettings WindowsConfiguration();
     Account? CurrentAccount(bool joined);
     long? UptimeMinutes { get; }
     bool? SecureBoot { get; }
 }
 public static class Capture
 {
-    public const string Version="1.0.8-portable";
+    public const string Version="1.0.9-portable";
     static string? Clean(string? s,int max=160) => string.IsNullOrWhiteSpace(s)||s.Trim().Length>max||s.Any(char.IsControl)?null:s.Trim();
     static string? Serial(string? s) {
         s=Clean(s); if(s is null)return null;
@@ -63,6 +69,20 @@ public static class Capture
             batteries=batteries?.Select(x=>new{name=Safe(Val(x,"Name")),chemistry=Int(x,"Chemistry",255),designMilliVolts=Int(x,"DesignVoltage",100000),status=Safe(Val(x,"Status",32))}).Where(x=>x.name!=null).Distinct().Take(8).ToArray()
         };
     }
+    static object LocalDeviceProfile(IInventoryRead source) {
+        const string classes="PNPClass='Camera' OR PNPClass='Image' OR PNPClass='Bluetooth' OR PNPClass='Keyboard' OR PNPClass='Mouse' OR PNPClass='USB' OR PNPClass='Biometric' OR PNPClass='HIDClass'";
+        const string driverClasses="DeviceClass='CAMERA' OR DeviceClass='IMAGE' OR DeviceClass='BLUETOOTH' OR DeviceClass='KEYBOARD' OR DeviceClass='MOUSE' OR DeviceClass='DISPLAY' OR DeviceClass='NET' OR DeviceClass='MEDIA' OR DeviceClass='USB' OR DeviceClass='BIOMETRIC' OR DeviceClass='HIDCLASS'";
+        var devices=source.Read("Win32_PnPEntity WHERE "+classes,"Name,Manufacturer,PNPClass,Status,ConfigManagerErrorCode");
+        var drivers=source.Read("Win32_PnPSignedDriver WHERE "+driverClasses,"DeviceName,Manufacturer,DeviceClass,DriverVersion,DriverDate,IsSigned");
+        var monitors=source.Read("WmiMonitorID","Active,ManufacturerName,ProductCodeID,SerialNumberID,UserFriendlyName,YearOfManufacture,WeekOfManufacture","wmi");
+        string? Metadata(string? s,int max=160)=>Safe(s,max) is string x&&!new[]{"RustDesk","AnyDesk","TeamViewer"}.Any(n=>x.Contains(n,StringComparison.OrdinalIgnoreCase))&&!x.StartsWith(@"\\")?x:null;
+        string? Kind(string? s)=>s?.ToLowerInvariant() switch {"camera"=>"camera","image"=>"image","bluetooth"=>"bluetooth","keyboard"=>"keyboard","mouse"=>"mouse","usb"=>"usb","biometric"=>"biometric","hidclass"=>"hid","display"=>"display","net"=>"network","media"=>"audio",_=>null};
+        return new {
+            deviceQueryAvailable=devices!=null,devicesTruncated=(devices?.Count??0)>96,devices=(devices??[]).Select(x=>new{name=Metadata(Val(x,"Name")),manufacturer=Metadata(Val(x,"Manufacturer")),category=Kind(Val(x,"PNPClass")),status=Metadata(Val(x,"Status",32)),errorCode=Int(x,"ConfigManagerErrorCode",255)}).Where(x=>x.name!=null&&x.category!=null).Distinct().Take(96).ToArray(),
+            driverQueryAvailable=drivers!=null,driversTruncated=(drivers?.Count??0)>96,drivers=(drivers??[]).Select(x=>new{name=Metadata(Val(x,"DeviceName")),manufacturer=Metadata(Val(x,"Manufacturer")),category=Kind(Val(x,"DeviceClass")),version=Metadata(Val(x,"DriverVersion",64)),date=Date(x,"DriverDate"),signed=Flag(x,"IsSigned")}).Where(x=>x.name!=null&&x.category!=null).Distinct().Take(96).ToArray(),
+            monitorIdentityAvailable=monitors!=null,monitorIdentities=(monitors??[]).Where(x=>Flag(x,"Active")==true).Select(x=>new{name=Metadata(Val(x,"UserFriendlyName")),manufacturer=Metadata(Val(x,"ManufacturerName",32)),modelCode=Metadata(Val(x,"ProductCodeID",64)),serial=Metadata(Serial(Val(x,"SerialNumberID")),64),year=Int(x,"YearOfManufacture",2100),week=Int(x,"WeekOfManufacture",53)}).Where(x=>x.name!=null||x.modelCode!=null||x.serial!=null).Distinct().Take(16).ToArray()
+        };
+    }
     static object Details(IInventoryRead source)
     {
         var installed=source.Applications();
@@ -86,7 +106,7 @@ public static class Capture
         return new {
             applicationsAvailable=installed.available,applicationsTruncated=installed.truncated,applications=installed.items,
             licensesAvailable=licenses!=null||office!=null,licenses=lic,
-            equipmentProfile=EquipmentProfile(source),
+            equipmentProfile=EquipmentProfile(source),networkConfig=source.NetworkSettings(),windowsConfiguration=source.WindowsConfiguration(),localDeviceProfile=LocalDeviceProfile(source),
             networkAvailable=network!=null,networkAdapters=(network??[]).Select(x=>new {name=Safe(Val(x,"Name")),manufacturer=Safe(Val(x,"Manufacturer")),enabled=Flag(x,"NetEnabled"),speedMbps=Num(x,"Speed",10000000,1000000)}).Where(x=>x.name!=null).Distinct().Take(32),
             monitorsAvailable=monitors!=null,monitors=(monitors??[]).Select(x=>new {name=Safe(Val(x,"Name")),manufacturer=Safe(Val(x,"MonitorManufacturer")),width=Int(x,"ScreenWidth",32768),height=Int(x,"ScreenHeight",32768)}).Where(x=>x.name!=null).Distinct().Take(16),
             printersAvailable=printers!=null,printers=(printers??[]).Where(x=>Flag(x,"Local")==true&&Flag(x,"Network")==false).Select(x=>new {name=Safe(Val(x,"Name")),driver=Safe(Val(x,"DriverName"))}).Where(x=>x.name!=null&&!x.name.StartsWith(@"\\")).Distinct().Take(32),
@@ -148,7 +168,7 @@ public static class Capture
         if(serial is null)warnings.Add("serial_unavailable");if(uuid is null)warnings.Add("uuid_unavailable");if(manufacturer is null)warnings.Add("manufacturer_unavailable");
         var memTotal=Num(os,"TotalVisibleMemorySize",1e12);var memFree=Num(os,"FreePhysicalMemory",1e12);
         var payload=new {
-            schema="arpynet.inventory.capture",schemaVersion=8,collectorVersion=Version,captureId=id,capturedAtUtc=capturedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ",CultureInfo.InvariantCulture),mode=full?"full":"quick",
+            schema="arpynet.inventory.capture",schemaVersion=9,collectorVersion=Version,captureId=id,capturedAtUtc=capturedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ",CultureInfo.InvariantCulture),mode=full?"full":"quick",
             system=new {hostname=Clean(hostname)??throw new ArgumentException("hostname"),os=Val(os,"Caption")??"Windows",architecture="x64",manufacturer,model=Val(pc,"Model"),productName=Val(product,"Version"),serialNumber=serial,osBuild=Val(os,"BuildNumber"),osVersion=Val(os,"Version"),cpuModel=Val(cpu,"Name"),cpuCores=Int(cpu,"NumberOfCores",4096),cpuThreads=Int(cpu,"NumberOfLogicalProcessors",8192),ramInstalledGiB=Num(pc,"TotalPhysicalMemory",8192,1073741824),
                 disks=mappedDisks,
                 gpuModels=gpu.Select(x=>Val(x,"Name")).OfType<string>().Distinct().Take(2),
@@ -162,7 +182,7 @@ public static class Capture
             warnings
         };
         var json=JsonSerializer.Serialize(payload,new JsonSerializerOptions{WriteIndented=false});
-        if(System.Text.Encoding.UTF8.GetByteCount(json)>262144)throw new InvalidOperationException("JSON exceeds allowed size");
+        if(System.Text.Encoding.UTF8.GetByteCount(json)>524288)throw new InvalidOperationException("JSON exceeds allowed size");
         return json;
     }
 }

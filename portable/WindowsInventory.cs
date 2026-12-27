@@ -1,4 +1,7 @@
 using System.Management;
+using System.Net;
+using System.Net.NetworkInformation;
+using System.Net.Sockets;
 using System.DirectoryServices.AccountManagement;
 using Microsoft.Win32;
 using System.Globalization;
@@ -17,13 +20,62 @@ internal sealed class WindowsInventory:IInventoryRead
             foreach(ManagementObject row in rows) {
                 using(row) {
                     var map=new Dictionary<string,string?>();
-                    foreach(var field in fields.Split(','))map[field]=Convert.ToString(row[field],CultureInfo.InvariantCulture);
+                    foreach(var field in fields.Split(',')){
+                        var val=row[field];
+                        if(className=="WmiMonitorID"&&(field is "ManufacturerName" or "ProductCodeID" or "SerialNumberID" or "UserFriendlyName")&&val is ushort[] codes)
+                            map[field]=new string(codes.Take(128).TakeWhile(n=>n!=0).Where(n=>n>=32&&n<=126).Select(n=>(char)n).ToArray()).Trim();
+                        else map[field]=Convert.ToString(val,CultureInfo.InvariantCulture);
+                    }
                     result.Add(map);
                 }
                 if(result.Count==128)break;
             }
             return result;
         } catch(ManagementException){return null;}catch(UnauthorizedAccessException){return null;}catch(System.Runtime.InteropServices.COMException){return null;}catch(InvalidOperationException){return null;}
+    }
+    static string? Metadata(string? s,int max=160){
+        if(string.IsNullOrWhiteSpace(s)||s.Trim().Length>max||s.Any(char.IsControl)||Regex.IsMatch(s,@"\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}\b",RegexOptions.IgnoreCase)||s.StartsWith(@"\\")||new[]{"RustDesk","AnyDesk","TeamViewer"}.Any(x=>s.Contains(x,StringComparison.OrdinalIgnoreCase)))return null;
+        return s.Trim();
+    }
+    static string? Address(IPAddress a){
+        if(a.AddressFamily!=AddressFamily.InterNetwork&&a.AddressFamily!=AddressFamily.InterNetworkV6)return null;
+        if(IPAddress.IsLoopback(a)||a.Equals(IPAddress.Any)||a.Equals(IPAddress.IPv6Any))return null;
+        return new IPAddress(a.GetAddressBytes()).ToString();
+    }
+    public LocalNetwork NetworkSettings(){
+        NetworkInterface[] all;
+        try{all=NetworkInterface.GetAllNetworkInterfaces();}catch(NetworkInformationException){return new(false,false,[]);}catch(PlatformNotSupportedException){return new(false,false,[]);}
+        var result=new List<LocalNetworkInterface>();bool truncated=false;
+        foreach(var nic in all.Where(x=>x.NetworkInterfaceType!=NetworkInterfaceType.Loopback)){
+            var name=Metadata(nic.Name);var description=Metadata(nic.Description);
+            if(name==null||new[]{"RustDesk","AnyDesk","TeamViewer"}.Any(x=>nic.Description.Contains(x,StringComparison.OrdinalIgnoreCase)))continue;
+            if(result.Count>=32){truncated=true;break;}
+            string? mac=null;double? speed=null;bool? dhcp=null;int? mtu=null;bool available=false;
+            var addresses=new List<LocalAddress>();var gateways=new List<string>();var dns=new List<string>();
+            try{var bytes=nic.GetPhysicalAddress().GetAddressBytes();if(bytes.Length==6&&bytes.Any(x=>x!=0))mac=string.Join(":",bytes.Select(x=>x.ToString("X2")));if(nic.Speed>=0&&nic.Speed<=10000000000000L)speed=Math.Round(nic.Speed/1000000d,2);}catch(NetworkInformationException){}
+            try{
+                var props=nic.GetIPProperties();
+                foreach(var x in props.UnicastAddresses){var ip=Address(x.Address);if(ip==null)continue;if(addresses.Count>=24){truncated=true;break;}var prefix=x.PrefixLength;if(prefix>=0&&prefix<=(x.Address.AddressFamily==AddressFamily.InterNetwork?32:128))addresses.Add(new(ip,prefix));}
+                foreach(var x in props.GatewayAddresses){var ip=Address(x.Address);if(ip==null||gateways.Contains(ip))continue;if(gateways.Count>=12){truncated=true;break;}gateways.Add(ip);}
+                foreach(var x in props.DnsAddresses){var ip=Address(x);if(ip==null||dns.Contains(ip))continue;if(dns.Count>=12){truncated=true;break;}dns.Add(ip);}
+                available=true;
+                try{var ipv4=props.GetIPv4Properties();dhcp=ipv4?.IsDhcpEnabled;if(ipv4?.Mtu is int m&&m>0&&m<=1000000)mtu=m;}catch(NetworkInformationException){}catch(PlatformNotSupportedException){}
+            }catch(NetworkInformationException){addresses.Clear();gateways.Clear();dns.Clear();}catch(PlatformNotSupportedException){addresses.Clear();gateways.Clear();dns.Clear();}
+            result.Add(new(name,description,nic.NetworkInterfaceType.ToString(),nic.OperationalStatus.ToString(),mac,speed,available,dhcp,mtu,addresses.Distinct().ToArray(),gateways,dns));
+        }
+        return new(true,truncated,result);
+    }
+    public WindowsSettings WindowsConfiguration(){
+        string? display=null,edition=null,type=null,zone=null;int? ubr=null;
+        try{
+            using var key=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows NT\CurrentVersion",false);
+            display=Metadata(key?.GetValue("DisplayVersion") as string,32);
+            edition=Metadata(key?.GetValue("EditionID") as string,64);
+            type=Metadata(key?.GetValue("InstallationType") as string,64);
+            if(key?.GetValue("UBR") is int n&&n>=0&&n<=1000000)ubr=n;
+        }catch(UnauthorizedAccessException){}catch(System.Security.SecurityException){}catch(System.IO.IOException){}
+        try{zone=Metadata(TimeZoneInfo.Local.Id,128);}catch(TimeZoneNotFoundException){}catch(InvalidTimeZoneException){}
+        return new(display,edition,type,ubr,zone);
     }
     public long? UptimeMinutes=>Math.Min(100000000,Environment.TickCount64/60000);
     public bool? SecureBoot {
