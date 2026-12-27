@@ -6,13 +6,15 @@ using var doc=JsonDocument.Parse(json);
 var r=doc.RootElement;
 if(r.GetProperty("schemaVersion").GetInt32()!=8||r.GetProperty("system").GetProperty("serialNumber").ValueKind!=JsonValueKind.Null||r.GetProperty("identity").GetProperty("hardwareUuid").GetString()!="695d62cf-1234-4567-890a-112233445566"||r.GetProperty("extended").GetProperty("joinedDomain").GetString()!="qa.example"||r.GetProperty("domainIdentity").GetProperty("displayName").GetString()!="QA Person"||r.TryGetProperty("remoteAccess",out _)||r.TryGetProperty("remoteConsent",out _))throw new Exception("Capture contract failed");
 var details=r.GetProperty("extended").GetProperty("details");
-if(mode){if(details.GetProperty("applications").GetArrayLength()!=1||details.GetProperty("licenses")[0].GetProperty("keySuffix").GetString()!="ABCDE"||details.GetProperty("networkAdapters").GetArrayLength()!=1||details.GetProperty("updates").GetArrayLength()!=1||details.GetProperty("licenses")[0].GetProperty("channel").GetString()!="RETAIL"||details.TryGetProperty("remoteTools",out _)||details.TryGetProperty("remoteIdentifiers",out _)||details.GetProperty("equipmentProfile").GetProperty("cpuMaxMHz").GetInt32()!=3500)throw new Exception("Expanded inventory contract failed");}else if(details.ValueKind!=JsonValueKind.Null)throw new Exception("Quick capture must omit expanded details");
+if(mode){if(details.GetProperty("applications").GetArrayLength()!=1||details.GetProperty("licenses")[0].GetProperty("keySuffix").GetString()!="ABCDE"||details.GetProperty("networkAdapters").GetArrayLength()!=1||details.GetProperty("updates").GetArrayLength()!=1||details.GetProperty("licenses")[0].GetProperty("channel").GetString()!="RETAIL"||details.TryGetProperty("remoteTools",out _)||details.TryGetProperty("remoteIdentifiers",out _)||details.GetProperty("equipmentProfile").GetProperty("cpuMaxMHz").GetInt32()!=3500||details.GetProperty("equipmentProfile").GetProperty("maximumRamGiB").GetDouble()!=32)throw new Exception("Expanded inventory contract failed");}else if(details.ValueKind!=JsonValueKind.Null)throw new Exception("Quick capture must omit expanded details");
 if(args.Length>0&&args[0]!="--full")File.WriteAllText(args[0],json);else Console.WriteLine(json);
 sealed class Fixture:IInventoryRead {
     static Dictionary<string,string?> Row(params string[] values)=>values.Chunk(2).ToDictionary(x=>x[0],x=>(string?)x[1]);
     public IReadOnlyList<Dictionary<string,string?>>? Read(string c,string f,string ns="CIMV2")=>c switch {
         "Win32_ComputerSystem"=>[Row("Manufacturer","QA Manufacturer","Model","QA Model","Domain","qa.example","PartOfDomain","true","TotalPhysicalMemory","17179869184","PCSystemType","1")],
         "Win32_Processor"=>[Row("MaxClockSpeed","3500","SocketDesignation","QA Socket","L2CacheSize","512","L3CacheSize","4096")],
+        "Win32_PhysicalMemoryArray"=>[Row("MaxCapacityEx","33554432","MemoryDevices","2")],
+        "Win32_OperatingSystem"=>[Row("SerialNumber","12345-12345-12345-ABCDE","OSLanguage","3082","ProductType","1","OSArchitecture","64-bit")],
         "Win32_BIOS"=>[Row("SerialNumber","DEFAULT STRING","SMBIOSBIOSVersion","QA BIOS")],
         "Win32_SystemEnclosure"=>[Row("SerialNumber","NONE")],
         "Win32_ComputerSystemProduct"=>[Row("UUID","695d62cf-1234-4567-890a-112233445566","IdentifyingNumber","UNKNOWN","Version","QA Workstation")],
