@@ -24,7 +24,7 @@ internal sealed class InventoryForm:Form {
         if(busy)return;busy=true;collect.Enabled=save.Enabled=mode.Enabled=false;json=null;result.Clear();status.Text="Obteniendo información de Windows...";
         var full=mode.SelectedIndex==1;
         try {
-            json=await Task.Run(()=>Capture.Build(new WindowsInventory(),Environment.MachineName,full,Guid.NewGuid(),DateTimeOffset.UtcNow));
+            json=await Task.Run(()=>Arpynet.Portable.Capture.Build(new WindowsInventory(),Environment.MachineName,full,Guid.NewGuid(),DateTimeOffset.UtcNow));
             result.Text=json;save.Enabled=true;status.Text="Revise los datos y guarde el JSON en una ubicación autorizada.";
         } catch(Exception ex){status.Text="No se pudo completar la captura: "+ex.GetType().Name;}
         finally{busy=false;collect.Enabled=mode.Enabled=true;}
