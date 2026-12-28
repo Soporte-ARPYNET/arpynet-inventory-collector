@@ -33,6 +33,23 @@ internal sealed class WindowsInventory:IInventoryRead
             return result;
         } catch(ManagementException){return null;}catch(UnauthorizedAccessException){return null;}catch(System.Runtime.InteropServices.COMException){return null;}catch(InvalidOperationException){return null;}
     }
+    public IReadOnlyList<Dictionary<string,string?>>? BitLockerConversion(){
+        try {
+            using var q=new ManagementObjectSearcher(@"root\CIMV2\Security\MicrosoftVolumeEncryption","SELECT DriveLetter FROM Win32_EncryptableVolume");
+            q.Options.Timeout=TimeSpan.FromSeconds(5);using var rows=q.Get();
+            var result=new List<Dictionary<string,string?>>();
+            foreach(ManagementObject row in rows){using(row){
+                var drive=Convert.ToString(row["DriveLetter"],CultureInfo.InvariantCulture);
+                if(drive==null||!Regex.IsMatch(drive,"^[A-Z]:$"))continue;
+                var item=new Dictionary<string,string?>{{"DriveLetter",drive},{"ConversionStatus",null},{"EncryptionPercentage",null}};
+                try{using var input=row.GetMethodParameters("GetConversionStatus");input["PrecisionFactor"]=0u;using var output=row.InvokeMethod("GetConversionStatus",input,null);
+                    if(output!=null&&Convert.ToUInt32(output["ReturnValue"],CultureInfo.InvariantCulture)==0){item["ConversionStatus"]=Convert.ToString(output["ConversionStatus"],CultureInfo.InvariantCulture);item["EncryptionPercentage"]=Convert.ToString(output["EncryptionPercentage"],CultureInfo.InvariantCulture);}
+                }catch(ManagementException){}catch(UnauthorizedAccessException){}catch(System.Runtime.InteropServices.COMException){}catch(InvalidOperationException){}
+                result.Add(item);if(result.Count>=16)break;
+            }}
+            return result;
+        }catch(ManagementException){return null;}catch(UnauthorizedAccessException){return null;}catch(System.Runtime.InteropServices.COMException){return null;}catch(InvalidOperationException){return null;}
+    }
     static string? Metadata(string? s,int max=160){
         if(string.IsNullOrWhiteSpace(s)||s.Trim().Length>max||s.Any(char.IsControl)||Regex.IsMatch(s,@"\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}\b",RegexOptions.IgnoreCase)||s.StartsWith(@"\\")||new[]{"RustDesk","AnyDesk","TeamViewer"}.Any(x=>s.Contains(x,StringComparison.OrdinalIgnoreCase)))return null;
         return s.Trim();

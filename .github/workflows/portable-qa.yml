@@ -34,16 +34,16 @@ jobs:
           dotnet publish portable/Arpynet.Portable.csproj --configuration Release --runtime win-x64 --self-contained true --output qa-publish
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           New-Item -ItemType Directory -Path qa-package | Out-Null
-          Copy-Item qa-publish/ARPYNET-InventoryCollector.exe qa-package/ARPYNET-InventoryCollector-1.1.0-Portable-QA.exe
-          $hash = (Get-FileHash qa-package/ARPYNET-InventoryCollector-1.1.0-Portable-QA.exe -Algorithm SHA256).Hash.ToLowerInvariant()
-          "$hash  ARPYNET-InventoryCollector-1.1.0-Portable-QA.exe" | Set-Content -Encoding ascii qa-package/SHA256.txt
+          Copy-Item qa-publish/ARPYNET-InventoryCollector.exe qa-package/ARPYNET-InventoryCollector-1.1.1-Portable-QA.exe
+          $hash = (Get-FileHash qa-package/ARPYNET-InventoryCollector-1.1.1-Portable-QA.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  ARPYNET-InventoryCollector-1.1.1-Portable-QA.exe" | Set-Content -Encoding ascii qa-package/SHA256.txt
           "UNSIGNED QA. For authorized isolated Windows test only. Keep antivirus active; if blocked, do not execute. No production release. Source: $env:GITHUB_SHA" | Set-Content -Encoding utf8 qa-package/README-QA.txt
           Write-Output "QA_SHA256=$hash"
-          Write-Output "QA_SIZE=$((Get-Item qa-package/ARPYNET-InventoryCollector-1.1.0-Portable-QA.exe).Length)"
+          Write-Output "QA_SIZE=$((Get-Item qa-package/ARPYNET-InventoryCollector-1.1.1-Portable-QA.exe).Length)"
       - name: Upload QA package (not production)
         uses: actions/upload-artifact@v4
         with:
-          name: ARPYNET-Portable-1.1.0-QA-UNSIGNED
+          name: ARPYNET-Portable-1.1.1-QA-UNSIGNED
           path: qa-package/
           if-no-files-found: error
           retention-days: 7

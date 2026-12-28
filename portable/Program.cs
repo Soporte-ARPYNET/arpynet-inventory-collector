@@ -24,14 +24,14 @@ internal sealed class InventoryForm:Form {
 
     JsonElement capture;string? json;bool busy;
     public InventoryForm() {
-        Text="ARPYNET · Inventory Collector 1.1.0 QA";ClientSize=new Size(1120,750);MinimumSize=new Size(760,540);StartPosition=FormStartPosition.CenterScreen;AutoScaleMode=AutoScaleMode.Dpi;
+        Text="ARPYNET · Inventory Collector 1.1.1 QA";ClientSize=new Size(1120,750);MinimumSize=new Size(760,540);StartPosition=FormStartPosition.CenterScreen;AutoScaleMode=AutoScaleMode.Dpi;
         Font=new Font("Segoe UI",10);BackColor=Surface;ForeColor=Ink;
         var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Margin=new Padding(0)};
         root.RowStyles.Add(new RowStyle(SizeType.Absolute,86));root.RowStyles.Add(new RowStyle(SizeType.Absolute,72));root.RowStyles.Add(new RowStyle(SizeType.Absolute,6));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,34));
         var header=new TableLayoutPanel{Dock=DockStyle.Fill,BackColor=Navy,Padding=new Padding(20,12,20,8),ColumnCount=2,RowCount=2};
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.Controls.Add(new Label{Text="ARPYNET  /  Inventario de equipos",ForeColor=Color.White,Font=new Font("Segoe UI",19,FontStyle.Bold),AutoSize=true},0,0);
-        header.Controls.Add(new Label{Text="Portable 1.1.0 · QA",ForeColor=Color.FromArgb(181,218,247),AutoSize=true,Anchor=AnchorStyles.Right},1,0);
+        header.Controls.Add(new Label{Text="Portable 1.1.1 · QA",ForeColor=Color.FromArgb(181,218,247),AutoSize=true,Anchor=AnchorStyles.Right},1,0);
         header.Controls.Add(new Label{Text="Captura local  •  Sin instalación  •  Exportación manual a TICKETZ",ForeColor=Color.FromArgb(200,214,228),AutoSize=true},0,1);
         root.Controls.Add(header,0,0);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true,Padding=new Padding(16,12,16,6),BackColor=Color.White};
@@ -105,6 +105,11 @@ internal sealed class InventoryForm:Form {
         foreach(var x in List(Get(dev,"drivers")))Add(peripherals,"Controlador "+V(x,"category"),V(x,"name"),V(x,"version")+" · "+V(x,"manufacturer")+" · Firmado: "+V(x,"signed"));
         if(Get(dev,"devicesTruncated").ValueKind==JsonValueKind.True||Get(dev,"driversTruncated").ValueKind==JsonValueKind.True)Add(peripherals,"Cobertura","Lista parcial","Se alcanzó el límite de dispositivos/controladores.");
         var m=Get(details,"maintenanceProfile");
+        var adv=Get(details,"advancedDiagnostics");
+        foreach(var z in List(Get(adv,"thermalZones")))Add(diagnostic,"Zona térmica ACPI "+V(z,"zone"),Mark(z,"temperatureC"," °C")+" · No identifica necesariamente el procesador");
+        if(!List(Get(adv,"thermalZones")).Any())Add(diagnostic,"Temperatura CPU","No disponible mediante sensores nativos identificables");
+        foreach(var d in List(Get(adv,"smart")))Add(storage,"Contadores ampliados · ID "+V(d,"deviceId"),"Lectura total/corregida "+V(d,"readErrorsTotal")+"/"+V(d,"readErrorsCorrected")+" · Escritura total/corregida "+V(d,"writeErrorsTotal")+"/"+V(d,"writeErrorsCorrected")+" · Ciclos "+V(d,"startStopCycles")+" · Carga/descarga "+V(d,"loadUnloadCycles")+" · Latencia máxima L/E "+V(d,"readLatencyMaxMs")+"/"+V(d,"writeLatencyMaxMs")+" ms");
+        foreach(var d in List(Get(adv,"bitlockerConversion")))Add(security,"Cifrado BitLocker "+V(d,"drive"),Mark(d,"encryptionPercent"," %")+" · Estado de conversión "+V(d,"conversionStatus"));
         foreach(var d in List(Get(m,"storage")))Add(storage,"Disco "+V(d,"name"),"ID "+V(d,"deviceId")+" · Firmware "+V(d,"firmware")+" · "+Mark(d,"sizeGiB"," GiB")+" · Salud (código) "+V(d,"healthStatus"));
         foreach(var d in List(Get(m,"reliability")))Add(storage,"Fiabilidad · ID "+V(d,"deviceId"),"Temperatura "+Mark(d,"temperatureC"," °C")+" · Desgaste "+Mark(d,"wearPercent"," %")+" · "+Mark(d,"powerOnHours"," horas")+" · Errores lectura/escritura "+V(d,"readErrorsUncorrected")+"/"+V(d,"writeErrorsUncorrected"));
         foreach(var d in List(Get(m,"partitions")))Add(storage,"Partición "+V(d,"diskNumber")+"/"+V(d,"partitionNumber"),V(d,"drive")+" · "+Mark(d,"sizeGiB"," GiB")+" · Arranque "+V(d,"boot")+" · Sistema "+V(d,"system"));
