@@ -1,0 +1,49 @@
+name: Portable .NET source validation
+on:
+  push:
+    branches: [portable-dotnet-qa]
+    paths: ['portable/**', '.github/workflows/portable-qa.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  validate:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '10.0.x'
+      - name: Compile Windows Forms project (no release)
+        run: dotnet build portable/Arpynet.Portable.csproj --configuration Release
+      - name: Test synthetic JSON contracts
+        run: |
+          dotnet run --project portable/tests/Fixture.csproj --configuration Release -- quick.json
+          dotnet run --project portable/tests/Fixture.csproj --configuration Release -- full.json --full
+          Write-Output ('FIXTURE_QUICK=' + (Get-Content quick.json -Raw | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress))
+          Write-Output ('FIXTURE_FULL=' + (Get-Content full.json -Raw | ConvertFrom-Json | ConvertTo-Json -Depth 20 -Compress))
+      - uses: actions/upload-artifact@v4
+        with:
+          name: portable-synthetic-json-only
+          path: |
+            quick.json
+            full.json
+          if-no-files-found: error
+      - name: Package unsigned Portable for authorized Windows validation
+        run: |
+          dotnet publish portable/Arpynet.Portable.csproj --configuration Release --runtime win-x64 --self-contained true --output qa-publish
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Path qa-package | Out-Null
+          Copy-Item qa-publish/ARPYNET-InventoryCollector.exe qa-package/ARPYNET-InventoryCollector-1.1.2-Portable.exe
+          $hash = (Get-FileHash qa-package/ARPYNET-InventoryCollector-1.1.2-Portable.exe -Algorithm SHA256).Hash.ToLowerInvariant()
+          "$hash  ARPYNET-InventoryCollector-1.1.2-Portable.exe" | Set-Content -Encoding ascii qa-package/SHA256.txt
+          "UNSIGNED. Windows physical and antivirus validation pending. Keep antivirus active; if blocked, do not execute. Source: $env:GITHUB_SHA" | Set-Content -Encoding utf8 qa-package/README.txt
+          Write-Output "QA_SHA256=$hash"
+          Write-Output "QA_SIZE=$((Get-Item qa-package/ARPYNET-InventoryCollector-1.1.2-Portable.exe).Length)"
+      - name: Upload build artifact for release validation
+        uses: actions/upload-artifact@v4
+        with:
+          name: ARPYNET-Portable-1.1.2-UNSIGNED
+          path: qa-package/
+          if-no-files-found: error
+          retention-days: 7
