@@ -42,9 +42,10 @@ public static class Capture
     static string? Date(Dictionary<string,string?>? row,string key)=>Val(row,key) is string s&&Regex.IsMatch(s,@"^\d{14}\.\d{6}[+-]\d{3}$")?s:null;
     static double? Percent(double? part,double? total)=>part is double p&&total is double t&&t>0&&p>=0&&p<=t?Math.Round(p/t*100,2):null;
     static string? Drive(string? value)=>value is string s&&Regex.IsMatch(s,"^[A-Z]:$")?s:null;
+    static bool RemoteLabel(string? value)=>value!=null&&new[]{"RustDesk","AnyDesk","TeamViewer"}.Any(n=>value.Contains(n,StringComparison.OrdinalIgnoreCase));
     static string? Safe(string? value,int max=160) {
         var text=Clean(value,max);
-        return text is not null&&!Regex.IsMatch(text,@"\b[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}\b",RegexOptions.IgnoreCase)?text:null;
+        return text is not null&&!Regex.IsMatch(text,@"(?:[A-Z0-9]{5}-){4}[A-Z0-9]{5}",RegexOptions.IgnoreCase)&&!RemoteLabel(text)&&!text.StartsWith(@"\\")?text:null;
     }
     static string? Channel(string? value) {
         var d=value?.ToUpperInvariant()??"";
@@ -168,7 +169,7 @@ public static class Capture
             equipmentProfile=EquipmentProfile(source),networkConfig=source.NetworkSettings(),windowsConfiguration=source.WindowsConfiguration(),localDeviceProfile=LocalDeviceProfile(source),maintenanceProfile=MaintenanceProfile(source,batteryHealth),advancedDiagnostics=AdvancedDiagnostics(source),
             networkAvailable=network!=null,networkAdapters=(network??[]).Select(x=>new {name=Safe(Val(x,"Name")),manufacturer=Safe(Val(x,"Manufacturer")),enabled=Flag(x,"NetEnabled"),speedMbps=Num(x,"Speed",10000000,1000000)}).Where(x=>x.name!=null).Distinct().Take(32),
             monitorsAvailable=monitors!=null,monitors=(monitors??[]).Select(x=>new {name=Safe(Val(x,"Name")),manufacturer=Safe(Val(x,"MonitorManufacturer")),width=Int(x,"ScreenWidth",32768),height=Int(x,"ScreenHeight",32768)}).Where(x=>x.name!=null).Distinct().Take(16),
-            printersAvailable=printers!=null,printers=(printers??[]).Where(x=>Flag(x,"Local")==true&&Flag(x,"Network")==false).Select(x=>new {name=Safe(Val(x,"Name")),driver=Safe(Val(x,"DriverName"))}).Where(x=>x.name!=null&&!x.name.StartsWith(@"\\")).Distinct().Take(32),
+            printersAvailable=printers!=null,printers=(printers??[]).Where(x=>Flag(x,"Local")==true&&Flag(x,"Network")==false&&!RemoteLabel(Val(x,"Name"))&&!RemoteLabel(Val(x,"DriverName"))).Select(x=>new {name=Safe(Val(x,"Name")),driver=Safe(Val(x,"DriverName"))}).Where(x=>x.name!=null&&!x.name.StartsWith(@"\\")).Distinct().Take(32),
             updatesAvailable=updates!=null,updates=(updates??[]).Select(x=>Val(x,"HotFixID",16)).OfType<string>().Where(x=>Regex.IsMatch(x,@"^KB\d{4,10}$",RegexOptions.IgnoreCase)).Distinct().Take(128)
         };
     }
