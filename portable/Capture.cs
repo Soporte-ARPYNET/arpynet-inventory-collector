@@ -18,13 +18,14 @@ public interface IInventoryRead
     ApplicationSet Applications();
     LocalNetwork NetworkSettings();
     WindowsSettings WindowsConfiguration();
+    bool? RebootPending();
     Account? CurrentAccount(bool joined);
     long? UptimeMinutes { get; }
     bool? SecureBoot { get; }
 }
 public static class Capture
 {
-    public const string Version="1.0.9-portable";
+    public const string Version="1.1.0-portable";
     static string? Clean(string? s,int max=160) => string.IsNullOrWhiteSpace(s)||s.Trim().Length>max||s.Any(char.IsControl)?null:s.Trim();
     static string? Serial(string? s) {
         s=Clean(s); if(s is null)return null;
@@ -83,7 +84,46 @@ public static class Capture
             monitorIdentityAvailable=monitors!=null,monitorIdentities=(monitors??[]).Where(x=>Flag(x,"Active")==true).Select(x=>new{name=Metadata(Val(x,"UserFriendlyName")),manufacturer=Metadata(Val(x,"ManufacturerName",32)),modelCode=Metadata(Val(x,"ProductCodeID",64)),serial=Metadata(Serial(Val(x,"SerialNumberID")),64),year=Int(x,"YearOfManufacture",2100),week=Int(x,"WeekOfManufacture",53)}).Where(x=>x.name!=null||x.modelCode!=null||x.serial!=null).Distinct().Take(16).ToArray()
         };
     }
-    static object Details(IInventoryRead source)
+    static object MaintenanceProfile(IInventoryRead source,double? batteryHealth) {
+        const string storageNs=@"Microsoft\Windows\Storage";
+        var disks=source.Read("MSFT_PhysicalDisk","DeviceId,FriendlyName,FirmwareVersion,BusType,HealthStatus,Size",storageNs);
+        var counters=source.Read("MSFT_StorageReliabilityCounter","DeviceId,Temperature,TemperatureMax,Wear,PowerOnHours,ReadErrorsUncorrected,WriteErrorsUncorrected",storageNs);
+        var logicalDisks=source.Read("MSFT_Disk","Number,BusType,PartitionStyle,IsBoot,IsSystem",storageNs);
+        var partitions=source.Read("MSFT_Partition","DiskNumber,PartitionNumber,Size,DriveLetter,IsBoot,IsSystem",storageNs);
+        var ram=source.Read("Win32_PhysicalMemory","DeviceLocator,FormFactor,Speed,ConfiguredVoltage,SMBIOSMemoryType,Capacity");
+        var cpus=source.Read("Win32_Processor","Name,Manufacturer,CurrentClockSpeed,MaxClockSpeed");
+        var gpus=source.Read("Win32_VideoController","Name,AdapterRAM");
+        var firewall=source.Read("MSFT_NetFirewallProfile","Name,Enabled","StandardCimv2");
+        var tpm=source.Read("Win32_Tpm","SpecVersion",@"CIMV2\Security\MicrosoftTpm")?.FirstOrDefault();
+        var defender=source.Read("MSFT_MpComputerStatus","AntivirusSignatureVersion,AntivirusSignatureAge,AntivirusSignatureLastUpdated",@"Microsoft\Windows\Defender")?.FirstOrDefault();
+        var updates=source.Read("Win32_QuickFixEngineering","HotFixID,InstalledOn");
+        var printers=source.Read("Win32_Printer WHERE Local=True AND Network=False","Name,Default,PrinterStatus,WorkOffline");
+        var monitors=source.Read("WmiMonitorBasicDisplayParams","Active,MaxHorizontalImageSize,MaxVerticalImageSize","wmi");
+        var dhcp=source.Read("Win32_NetworkAdapterConfiguration WHERE IPEnabled=True","Description,DHCPEnabled,DHCPLeaseObtained,DHCPLeaseExpires");
+        string? Meta(string? s,int max=160)=>Safe(s,max) is string x&&!new[]{"RustDesk","AnyDesk","TeamViewer"}.Any(n=>x.Contains(n,StringComparison.OrdinalIgnoreCase))&&!x.StartsWith(@"\\")?x:null;
+        string? Id(Dictionary<string,string?> x)=>Val(x,"DeviceId",16) is string s&&Regex.IsMatch(s,@"^[0-9]{1,10}$")?s:null;
+        var internalDisks=(disks??[]).Where(x=>Int(x,"BusType",255) is int bus&&bus!=7&&bus!=0&&Id(x)!=null).ToArray();
+        var diskNumbers=(logicalDisks??[]).Where(x=>Int(x,"BusType",255) is int bus&&bus!=7&&bus!=0).Select(x=>Int(x,"Number",100000)).OfType<int>().ToHashSet();
+        var storage=internalDisks.Select(x=>new {deviceId=Id(x)!,name=Meta(Val(x,"FriendlyName")),firmware=Meta(Val(x,"FirmwareVersion",64)),busType=Int(x,"BusType",255),healthStatus=Int(x,"HealthStatus",255),sizeGiB=Num(x,"Size",1e7,1073741824)}).Take(16).ToArray();
+        var reportedCounters=(counters??[]).Where(x=>Id(x) is string id&&internalDisks.Count(d=>Id(d)==id)==1&&(counters??[]).Count(r=>Id(r)==id)==1).Select(x=>new {deviceId=Id(x)!,temperatureC=Int(x,"Temperature",254) is int temp&&temp>0?(int?)temp:null,maximumTemperatureC=Int(x,"TemperatureMax",254) is int max&&max>0?(int?)max:null,wearPercent=Int(x,"Wear",100),powerOnHours=Int(x,"PowerOnHours",1000000),readErrorsUncorrected=Num(x,"ReadErrorsUncorrected",1e12),writeErrorsUncorrected=Num(x,"WriteErrorsUncorrected",1e12)}).Take(16).ToArray();
+        string? Installed(string? s){if(string.IsNullOrWhiteSpace(s))return null;if(DateTime.TryParse(s,CultureInfo.CurrentCulture,DateTimeStyles.AllowWhiteSpaces,out var d)||DateTime.TryParse(s,CultureInfo.InvariantCulture,DateTimeStyles.AllowWhiteSpaces,out d))return d.Year>=1990&&d.Year<=2100?d.ToString("yyyy-MM-dd",CultureInfo.InvariantCulture):null;return null;}
+        return new {
+            storageAvailable=disks!=null,storage,
+            reliabilityAvailable=counters!=null&&disks!=null,reliability=reportedCounters,
+            partitionsAvailable=partitions!=null&&logicalDisks!=null,partitions=(partitions??[]).Where(x=>Int(x,"DiskNumber",100000) is int n&&diskNumbers.Contains(n)).Select(x=>new{diskNumber=Int(x,"DiskNumber",100000),partitionNumber=Int(x,"PartitionNumber",100000),sizeGiB=Num(x,"Size",1e7,1073741824),drive=Val(x,"DriveLetter",1) is string l&&Regex.IsMatch(l,"^[A-Z]$")?l+":":null,boot=Flag(x,"IsBoot"),system=Flag(x,"IsSystem")}).Where(x=>x.partitionNumber!=null).Take(64).ToArray(),
+            memory=(ram??[]).Select(x=>new{locator=Meta(Val(x,"DeviceLocator")),formFactor=Int(x,"FormFactor",255),nominalSpeed=Int(x,"Speed",100000),voltageMv=Int(x,"ConfiguredVoltage",100000),memoryType=Int(x,"SMBIOSMemoryType",255),capacityGiB=Num(x,"Capacity",8192,1073741824)}).Where(x=>x.capacityGiB>0).Take(32).ToArray(),memoryAvailable=ram!=null,
+            processors=(cpus??[]).Select(x=>new{name=Meta(Val(x,"Name")),manufacturer=Meta(Val(x,"Manufacturer")),currentMHz=Int(x,"CurrentClockSpeed",100000),maxMHz=Int(x,"MaxClockSpeed",100000)}).Where(x=>x.name!=null).Take(16).ToArray(),processorsAvailable=cpus!=null,
+            graphicsMemory=(gpus??[]).Select(x=>new{name=Meta(Val(x,"Name")),reportedMiB=Num(x,"AdapterRAM",65536,1048576)}).Where(x=>x.name!=null).Take(8).ToArray(),graphicsMemoryAvailable=gpus!=null,
+            batteryHealthPercent=batteryHealth,
+            firewallAvailable=firewall!=null,firewall=(firewall??[]).Select(x=>new{profile=Val(x,"Name")?.ToLowerInvariant(),enabled=Flag(x,"Enabled")}).Where(x=>x.profile is "domain" or "private" or "public").Distinct().Take(3).ToArray(),
+            tpmSpecVersion=Meta(Val(tpm,"SpecVersion",64)),defenderSignatureVersion=Meta(Val(defender,"AntivirusSignatureVersion",64)),defenderSignatureAgeDays=Int(defender,"AntivirusSignatureAge",100000),defenderSignatureUpdated=Date(defender,"AntivirusSignatureLastUpdated"),
+            rebootPending=source.RebootPending(),updatesAvailable=updates!=null,updates=(updates??[]).Select(x=>new{kb=Val(x,"HotFixID",16)?.ToUpperInvariant(),installedOn=Installed(Val(x,"InstalledOn",64))}).Where(x=>x.kb!=null&&Regex.IsMatch(x.kb,@"^KB\d{4,10}$")).Distinct().Take(128).ToArray(),
+            printersAvailable=printers!=null,printers=(printers??[]).Select(x=>new{name=Meta(Val(x,"Name")),isDefault=Flag(x,"Default"),status=Int(x,"PrinterStatus",255),offline=Flag(x,"WorkOffline")}).Where(x=>x.name!=null).Take(32).ToArray(),
+            monitorDimensionsAvailable=monitors!=null,monitorDimensions=(monitors??[]).Where(x=>Flag(x,"Active")==true).Select(x=>new{widthCm=Int(x,"MaxHorizontalImageSize",255),heightCm=Int(x,"MaxVerticalImageSize",255)}).Where(x=>x.widthCm>0&&x.heightCm>0).Take(16).ToArray(),
+            dhcpAvailable=dhcp!=null,dhcp=(dhcp??[]).Select(x=>new{name=Meta(Val(x,"Description")),enabled=Flag(x,"DHCPEnabled"),leaseObtained=Date(x,"DHCPLeaseObtained"),leaseExpires=Date(x,"DHCPLeaseExpires")}).Where(x=>x.name!=null).Take(32).ToArray()
+        };
+    }
+    static object Details(IInventoryRead source,double? batteryHealth)
     {
         var installed=source.Applications();
         var licenses=source.Read("SoftwareLicensingProduct WHERE PartialProductKey IS NOT NULL","Name,ApplicationID,LicenseStatus,PartialProductKey,Description,GracePeriodRemaining")??source.Read("SoftwareLicensingProduct WHERE PartialProductKey IS NOT NULL","Name,ApplicationID,LicenseStatus,PartialProductKey");
@@ -106,7 +146,7 @@ public static class Capture
         return new {
             applicationsAvailable=installed.available,applicationsTruncated=installed.truncated,applications=installed.items,
             licensesAvailable=licenses!=null||office!=null,licenses=lic,
-            equipmentProfile=EquipmentProfile(source),networkConfig=source.NetworkSettings(),windowsConfiguration=source.WindowsConfiguration(),localDeviceProfile=LocalDeviceProfile(source),
+            equipmentProfile=EquipmentProfile(source),networkConfig=source.NetworkSettings(),windowsConfiguration=source.WindowsConfiguration(),localDeviceProfile=LocalDeviceProfile(source),maintenanceProfile=MaintenanceProfile(source,batteryHealth),
             networkAvailable=network!=null,networkAdapters=(network??[]).Select(x=>new {name=Safe(Val(x,"Name")),manufacturer=Safe(Val(x,"Manufacturer")),enabled=Flag(x,"NetEnabled"),speedMbps=Num(x,"Speed",10000000,1000000)}).Where(x=>x.name!=null).Distinct().Take(32),
             monitorsAvailable=monitors!=null,monitors=(monitors??[]).Select(x=>new {name=Safe(Val(x,"Name")),manufacturer=Safe(Val(x,"MonitorManufacturer")),width=Int(x,"ScreenWidth",32768),height=Int(x,"ScreenHeight",32768)}).Where(x=>x.name!=null).Distinct().Take(16),
             printersAvailable=printers!=null,printers=(printers??[]).Where(x=>Flag(x,"Local")==true&&Flag(x,"Network")==false).Select(x=>new {name=Safe(Val(x,"Name")),driver=Safe(Val(x,"DriverName"))}).Where(x=>x.name!=null&&!x.name.StartsWith(@"\\")).Distinct().Take(32),
@@ -153,8 +193,9 @@ public static class Capture
         var def=source.Read("MSFT_MpComputerStatus","AntivirusEnabled,RealTimeProtectionEnabled",@"Microsoft\Windows\Defender")?.FirstOrDefault();
         var load=source.Read("Win32_PerfFormattedData_PerfOS_Processor","Name,PercentProcessorTime")?.FirstOrDefault(x=>Val(x,"Name")=="_Total");
         var battery=source.Read("Win32_Battery","EstimatedChargeRemaining")?.FirstOrDefault();
-        var design=source.Read("BatteryStaticData","DesignedCapacity","wmi")?.FirstOrDefault();
-        var charge=source.Read("BatteryFullChargedCapacity","FullChargedCapacity","wmi")?.FirstOrDefault();
+        var designRows=source.Read("BatteryStaticData","DesignedCapacity","wmi");var design=designRows?.FirstOrDefault();
+        var chargeRows=source.Read("BatteryFullChargedCapacity","FullChargedCapacity","wmi");var charge=chargeRows?.FirstOrDefault();
+        var batteryHealth=designRows?.Count==1&&chargeRows?.Count==1?Percent(Num(charge,"FullChargedCapacity",1000000),Num(design,"DesignedCapacity",1000000)):null;
         var cycles=source.Read("BatteryCycleCount","CycleCount","wmi")?.FirstOrDefault();
         var slots=source.Read("Win32_PhysicalMemoryArray","MemoryDevices")?.FirstOrDefault();
         var volumes=source.Read("Win32_LogicalDisk","DeviceID,DriveType,FileSystem,Size,FreeSpace");
@@ -168,7 +209,7 @@ public static class Capture
         if(serial is null)warnings.Add("serial_unavailable");if(uuid is null)warnings.Add("uuid_unavailable");if(manufacturer is null)warnings.Add("manufacturer_unavailable");
         var memTotal=Num(os,"TotalVisibleMemorySize",1e12);var memFree=Num(os,"FreePhysicalMemory",1e12);
         var payload=new {
-            schema="arpynet.inventory.capture",schemaVersion=9,collectorVersion=Version,captureId=id,capturedAtUtc=capturedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ",CultureInfo.InvariantCulture),mode=full?"full":"quick",
+            schema="arpynet.inventory.capture",schemaVersion=10,collectorVersion=Version,captureId=id,capturedAtUtc=capturedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ",CultureInfo.InvariantCulture),mode=full?"full":"quick",
             system=new {hostname=Clean(hostname)??throw new ArgumentException("hostname"),os=Val(os,"Caption")??"Windows",architecture="x64",manufacturer,model=Val(pc,"Model"),productName=Val(product,"Version"),serialNumber=serial,osBuild=Val(os,"BuildNumber"),osVersion=Val(os,"Version"),cpuModel=Val(cpu,"Name"),cpuCores=Int(cpu,"NumberOfCores",4096),cpuThreads=Int(cpu,"NumberOfLogicalProcessors",8192),ramInstalledGiB=Num(pc,"TotalPhysicalMemory",8192,1073741824),
                 disks=mappedDisks,
                 gpuModels=gpu.Select(x=>Val(x,"Name")).OfType<string>().Distinct().Take(2),
@@ -178,7 +219,7 @@ public static class Capture
             identity=new {hardwareUuid=uuid,biosVersion=Val(bios,"SMBIOSBIOSVersion")},domainIdentity=account,
             extended=new {joinedDomain=joined==true?Val(pc,"Domain"):null,pcSystemType=Int(pc,"PCSystemType",255),deviceTypeHint=Int(pc,"PCSystemType",255) switch {1=>"desktop",2=>"laptop",3=>"workstation",4 or 5 or 7=>"server",_=>null},boardManufacturer=Val(board,"Manufacturer"),boardProduct=Val(board,"Product"),boardSerial=Serial(Val(board,"SerialNumber")),biosReleaseDate=Date(bios,"ReleaseDate"),osInstallDate=Date(os,"InstallDate"),lastBootDate=Date(os,"LastBootUpTime"),uptimeMinutes=source.UptimeMinutes,memorySlots=Int(slots,"MemoryDevices",128),
                 volumes=localVolumes.Select(x=>new {drive=Drive(Val(x,"DeviceID")),fileSystem=Val(x,"FileSystem",32),capacityGiB=Num(x,"Size",1e7,1073741824),freeGiB=Num(x,"FreeSpace",1e7,1073741824) is double free && Num(x,"Size",1e7,1073741824) is double cap && free<=cap ? free : (double?)null,freePercent=Percent(Num(x,"FreeSpace",1e16),Num(x,"Size",1e16))}),volumeQueryAvailable=volumes!=null,secureBootEnabled=source.SecureBoot,tpmEnabled=Flag(tpm,"IsEnabled_InitialValue"),
-                bitlocker=(bl??[]).Where(x=>Drive(Val(x,"DriveLetter"))!=null).Take(16).Select(x=>new {drive=Drive(Val(x,"DriveLetter")),protectionStatus=Int(x,"ProtectionStatus",2)}),bitlockerQueryAvailable=bl!=null,software=sw.Item2.Take(32),softwareQueryAvailable=sw.Item1,details=full?Details(source):null},
+                bitlocker=(bl??[]).Where(x=>Drive(Val(x,"DriveLetter"))!=null).Take(16).Select(x=>new {drive=Drive(Val(x,"DriveLetter")),protectionStatus=Int(x,"ProtectionStatus",2)}),bitlockerQueryAvailable=bl!=null,software=sw.Item2.Take(32),softwareQueryAvailable=sw.Item1,details=full?Details(source,batteryHealth):null},
             warnings
         };
         var json=JsonSerializer.Serialize(payload,new JsonSerializerOptions{WriteIndented=false});

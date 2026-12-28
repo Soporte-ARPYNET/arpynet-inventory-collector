@@ -16,3 +16,5 @@ Full capture includes installed-program display metadata (machine and current ac
 1.0.8: No remote support software or identifiers are collected. Expanded read-only Windows hardware profile includes CPU clocks/cache, memory capacity, BIOS/SMBIOS, Windows product ID (not a key), graphics drivers, audio and battery metadata. Full license keys and secrets remain excluded.
 
 1.0.9: Local adapter configuration (assigned IP/prefix, MAC, gateway, DNS, DHCP, MTU and link state) via Windows/.NET, no network scans, public IP lookup, Wi-Fi profiles or credentials. Adds selected hardware device/driver metadata, active monitor EDID identification and Windows release settings. No remote access software or secrets collected.
+
+1.1.0: Read-only maintenance profile for local storage health/reliability, partitions, RAM modules, CPU, reported video memory, battery estimate, firewall status, TPM version, Defender signature metadata, reboot indicators, updates and peripheral status. Unsupported fields remain unavailable; no drive tests, network scans, secrets or remote-access features.

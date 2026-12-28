@@ -77,6 +77,13 @@ internal sealed class WindowsInventory:IInventoryRead
         try{zone=Metadata(TimeZoneInfo.Local.Id,128);}catch(TimeZoneNotFoundException){}catch(InvalidTimeZoneException){}
         return new(display,edition,type,ubr,zone);
     }
+    public bool? RebootPending(){
+        try{
+            using var cbs=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending",false);
+            using var wu=Registry.LocalMachine.OpenSubKey(@"SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired",false);
+            return cbs!=null||wu!=null;
+        }catch(UnauthorizedAccessException){return null;}catch(System.Security.SecurityException){return null;}catch(System.IO.IOException){return null;}
+    }
     public long? UptimeMinutes=>Math.Min(100000000,Environment.TickCount64/60000);
     public bool? SecureBoot {
         get {try{return Registry.GetValue(@"HKEY_LOCAL_MACHINE\SYSTEM\CurrentControlSet\Control\SecureBoot\State","UEFISecureBootEnabled",null) switch {1=>true,0=>false,_=>null};}catch(UnauthorizedAccessException){return null;}catch(System.Security.SecurityException){return null;}}
