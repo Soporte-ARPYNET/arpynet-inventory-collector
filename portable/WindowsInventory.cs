@@ -33,6 +33,12 @@ internal sealed class WindowsInventory:IInventoryRead
             return result;
         } catch(ManagementException){return null;}catch(UnauthorizedAccessException){return null;}catch(System.Runtime.InteropServices.COMException){return null;}catch(InvalidOperationException){return null;}
     }
+    internal string? ReadOemProductKey(){
+        // Explicit on-device view only: never included in routine captures, logs or JSON export.
+        var rows=Read("SoftwareLicensingService","OA3xOriginalProductKey");
+        var keys=(rows??[]).Select(r=>r.GetValueOrDefault("OA3xOriginalProductKey")).Where(k=>k!=null&&Regex.IsMatch(k,@"^[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}$",RegexOptions.IgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
+        return keys.Length==1?keys[0]:null;
+    }
     public IReadOnlyList<Dictionary<string,string?>>? BitLockerConversion(){
         try {
             using var q=new ManagementObjectSearcher(@"root\CIMV2\Security\MicrosoftVolumeEncryption","SELECT DriveLetter FROM Win32_EncryptableVolume");

@@ -26,7 +26,7 @@ public interface IInventoryRead
 }
 public static class Capture
 {
-    public const string Version="1.1.1-portable";
+    public const string Version="1.1.2-portable";
     static string? Clean(string? s,int max=160) => string.IsNullOrWhiteSpace(s)||s.Trim().Length>max||s.Any(char.IsControl)?null:s.Trim();
     static string? Serial(string? s) {
         s=Clean(s); if(s is null)return null;

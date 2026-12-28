@@ -20,18 +20,19 @@ internal sealed class InventoryForm:Form {
     readonly TextBox raw=new(){Multiline=true,ReadOnly=true,ScrollBars=ScrollBars.Both,Dock=DockStyle.Fill,WordWrap=false,Font=new Font("Consolas",10)};
     readonly DataGridView overview=Grid("Campo","Valor"),hardware=Grid("Componente","Detalle"),software=Grid("Programa","Versión","Editor","Instalación","Ámbito"),licenses=Grid("Producto","Edición","Activación","Canal","Gracia (min)","Clave parcial"),diagnostic=Grid("Indicador","Valor"),peripherals=Grid("Tipo","Identificación","Detalle"),network=Grid("Adaptador","Propiedad","Valor"),storage=Grid("Dispositivo","Detalle"),battery=Grid("Indicador","Valor"),security=Grid("Indicador","Valor");
     readonly Label softwareCount=new(){AutoSize=true,ForeColor=Muted,Text="Ejecute una captura completa."};
+    readonly Button showOem=new(){Text="Consultar clave OEM local",AutoSize=true,Anchor=AnchorStyles.Right};
     readonly Label licenseNote=new(){AutoSize=true,ForeColor=Muted,Text="Canal y gracia si Windows los informa. La clave parcial no es necesariamente la OEM."};
 
     JsonElement capture;string? json;bool busy;
     public InventoryForm() {
-        Text="ARPYNET · Inventory Collector 1.1.1 QA";ClientSize=new Size(1120,750);MinimumSize=new Size(760,540);StartPosition=FormStartPosition.CenterScreen;AutoScaleMode=AutoScaleMode.Dpi;
+        Text="ARPYNET · Inventory Collector 1.1.2 QA";ClientSize=new Size(1120,750);MinimumSize=new Size(760,540);StartPosition=FormStartPosition.CenterScreen;AutoScaleMode=AutoScaleMode.Dpi;
         Font=new Font("Segoe UI",10);BackColor=Surface;ForeColor=Ink;
         var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Margin=new Padding(0)};
         root.RowStyles.Add(new RowStyle(SizeType.Absolute,86));root.RowStyles.Add(new RowStyle(SizeType.Absolute,72));root.RowStyles.Add(new RowStyle(SizeType.Absolute,6));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,34));
         var header=new TableLayoutPanel{Dock=DockStyle.Fill,BackColor=Navy,Padding=new Padding(20,12,20,8),ColumnCount=2,RowCount=2};
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.Controls.Add(new Label{Text="ARPYNET  /  Inventario de equipos",ForeColor=Color.White,Font=new Font("Segoe UI",19,FontStyle.Bold),AutoSize=true},0,0);
-        header.Controls.Add(new Label{Text="Portable 1.1.1 · QA",ForeColor=Color.FromArgb(181,218,247),AutoSize=true,Anchor=AnchorStyles.Right},1,0);
+        header.Controls.Add(new Label{Text="Portable 1.1.2 · QA",ForeColor=Color.FromArgb(181,218,247),AutoSize=true,Anchor=AnchorStyles.Right},1,0);
         header.Controls.Add(new Label{Text="Captura local  •  Sin instalación  •  Exportación manual a TICKETZ",ForeColor=Color.FromArgb(200,214,228),AutoSize=true},0,1);
         root.Controls.Add(header,0,0);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true,Padding=new Padding(16,12,16,6),BackColor=Color.White};
@@ -41,10 +42,25 @@ internal sealed class InventoryForm:Form {
         bar.Controls.Add(new Label{Text="Tipo de captura",AutoSize=true,Padding=new Padding(0,7,0,0)});bar.Controls.Add(mode);bar.Controls.Add(collect);bar.Controls.Add(save);root.Controls.Add(bar,0,1);root.Controls.Add(progress,0,2);
         var summary=PanelFor(overview,summaryLine);tabs.TabPages.Add(Page("Resumen",summary));tabs.TabPages.Add(Page("Hardware",hardware));tabs.TabPages.Add(Page("Discos",storage));
         var softwarePanel=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3,Padding=new Padding(0,6,0,0)};softwarePanel.RowStyles.Add(new RowStyle(SizeType.Absolute,38));softwarePanel.RowStyles.Add(new RowStyle(SizeType.Absolute,28));softwarePanel.RowStyles.Add(new RowStyle(SizeType.Percent,100));softwarePanel.Controls.Add(search,0,0);softwarePanel.Controls.Add(softwareCount,0,1);softwarePanel.Controls.Add(software,0,2);tabs.TabPages.Add(Page("Software",softwarePanel));
-        tabs.TabPages.Add(Page("Licencias",PanelFor(licenses,licenseNote)));tabs.TabPages.Add(Page("Seguridad",security));tabs.TabPages.Add(Page("Batería",battery));tabs.TabPages.Add(Page("Diagnóstico",diagnostic));tabs.TabPages.Add(Page("Red",network));tabs.TabPages.Add(Page("Periféricos",peripherals));tabs.TabPages.Add(Page("JSON",raw));
+        var licensePanel=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=3};licensePanel.RowStyles.Add(new RowStyle(SizeType.Absolute,42));licensePanel.RowStyles.Add(new RowStyle(SizeType.Absolute,44));licensePanel.RowStyles.Add(new RowStyle(SizeType.Percent,100));licensePanel.Controls.Add(licenseNote,0,0);licensePanel.Controls.Add(showOem,0,1);licensePanel.Controls.Add(licenses,0,2);tabs.TabPages.Add(Page("Licencias",licensePanel));tabs.TabPages.Add(Page("Seguridad",security));tabs.TabPages.Add(Page("Batería",battery));tabs.TabPages.Add(Page("Diagnóstico",diagnostic));tabs.TabPages.Add(Page("Red",network));tabs.TabPages.Add(Page("Periféricos",peripherals));tabs.TabPages.Add(Page("JSON",raw));
         var content=new Panel{Dock=DockStyle.Fill,Padding=new Padding(12,10,12,8)};content.Controls.Add(tabs);root.Controls.Add(content,0,3);
         var footer=new Panel{Dock=DockStyle.Fill,BackColor=Color.White,Padding=new Padding(16,7,8,0)};footer.Controls.Add(status);root.Controls.Add(footer,0,4);Controls.Add(root);
+        showOem.Click+=async (_,_)=>await ShowOem();
         collect.Click+=async (_,_)=>await Collect();save.Click+=(_,_)=>Save();search.TextChanged+=(_,_)=>PopulateSoftware();FormClosing+=(_,e)=>{if(busy)e.Cancel=true;};
+    }
+    async Task ShowOem(){
+        if(busy)return;
+        if(MessageBox.Show(this,"Consulta local de la clave OEM original del fabricante en este equipo autorizado. No se guarda ni se incorpora al JSON. ¿Mostrarla?","Licencia Windows OEM",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
+        busy=true;showOem.Enabled=collect.Enabled=false;
+        try{
+            var key=await Task.Run(()=>new WindowsInventory().ReadOemProductKey());
+            if(key==null){MessageBox.Show(this,"El firmware no informa una clave OEM recuperable. La activación puede ser digital, por volumen o por otra modalidad.","Windows OEM");return;}
+            using var dialog=new Form{Text="Windows · clave OEM original",StartPosition=FormStartPosition.CenterParent,ClientSize=new Size(540,150),MinimumSize=new Size(540,150),MaximizeBox=false,MinimizeBox=false,ShowInTaskbar=false};
+            var panel=new FlowLayoutPanel{Dock=DockStyle.Fill,FlowDirection=FlowDirection.TopDown,WrapContents=false,Padding=new Padding(15)};panel.Controls.Add(new Label{Text="Clave OEM de fábrica (no necesariamente la licencia activa)",AutoSize=true});
+            panel.Controls.Add(new TextBox{Text=key,ReadOnly=true,Width=490,Font=new Font("Consolas",14)});
+            var close=new Button{Text="Cerrar",AutoSize=true,DialogResult=DialogResult.OK};panel.Controls.Add(close);dialog.AcceptButton=close;dialog.Controls.Add(panel);dialog.ShowDialog(this);
+        }catch(Exception){MessageBox.Show(this,"La consulta local no está disponible.","Windows OEM");}
+        finally{busy=false;showOem.Enabled=collect.Enabled=true;}
     }
     static TabPage Page(string name,Control body){var p=new TabPage(name){BackColor=Color.White,Padding=new Padding(12)};body.Dock=DockStyle.Fill;p.Controls.Add(body);return p;}
     static Control PanelFor(Control main,Control head){var p=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=2};p.RowStyles.Add(new RowStyle(SizeType.Absolute,40));p.RowStyles.Add(new RowStyle(SizeType.Percent,100));p.Controls.Add(head,0,0);p.Controls.Add(main,0,1);return p;}
@@ -61,13 +77,13 @@ internal sealed class InventoryForm:Form {
     static void Add(DataGridView g,params string[] values)=>g.Rows.Add(values.Cast<object>().ToArray());
     static string Activation(JsonElement j)=>Get(j,"status").ValueKind==JsonValueKind.Number?Get(j,"status").GetInt32() switch{0=>"Sin licencia",1=>"Activada",2=>"Periodo de gracia",3=>"Gracia adicional",4=>"Gracia no genuina",5=>"Notificación",6=>"Gracia extendida",_=>"No disponible"}:"No disponible";
     async Task Collect() {
-        if(busy)return;busy=true;collect.Enabled=save.Enabled=mode.Enabled=false;json=null;capture=default;foreach(var g in new[]{overview,hardware,software,licenses,diagnostic,peripherals,network,storage,battery,security})g.Rows.Clear();raw.Clear();progress.Visible=true;summaryLine.Text="Recopilando…";status.Text="Consultando información de Windows…";
+        if(busy)return;busy=true;collect.Enabled=save.Enabled=mode.Enabled=showOem.Enabled=false;json=null;capture=default;foreach(var g in new[]{overview,hardware,software,licenses,diagnostic,peripherals,network,storage,battery,security})g.Rows.Clear();raw.Clear();progress.Visible=true;summaryLine.Text="Recopilando…";status.Text="Consultando información de Windows…";
         var full=mode.SelectedIndex==1;
         try{
             json=await Task.Run(()=>Arpynet.Portable.Capture.Build(new WindowsInventory(),Environment.MachineName,full,Guid.NewGuid(),DateTimeOffset.UtcNow));
             using var doc=JsonDocument.Parse(json);capture=doc.RootElement.Clone();Populate();save.Enabled=true;status.Text="Captura completa. Revise las secciones y guarde el JSON.";
         }catch(Exception ex){summaryLine.Text="Captura no disponible";status.Text="No se pudo completar: "+ex.GetType().Name;json=null;}
-        finally{busy=false;collect.Enabled=mode.Enabled=true;progress.Visible=false;}
+        finally{busy=false;collect.Enabled=mode.Enabled=showOem.Enabled=true;progress.Visible=false;}
     }
     void Populate() {
         var sys=Get(capture,"system");var h=Get(capture,"health");var id=Get(capture,"identity");var e=Get(capture,"extended");var details=Get(e,"details");var acc=Get(capture,"domainIdentity");var sec=Get(sys,"security");
