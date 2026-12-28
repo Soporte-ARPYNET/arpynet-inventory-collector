@@ -1,4 +1,4 @@
-# ARPYNET Portable .NET 1.0.7 QA
+# ARPYNET Inventory Collector Portable 1.1.2
 Windows Forms desktop application, .NET 10, Windows x64. Portable self-contained single executable; no installation, service, administrator elevation or automatic transmission.
 The UI separates Summary, Hardware, Software (search), Licenses, Diagnostics, Peripherals and raw JSON. Quick capture uses core equipment identity; full mode adds program display metadata, masked Windows and Office licensing information if exposed, physical network adapter metadata, local monitor/printer metadata and KB updates. Full product keys and credentials are never collected. Microsoft 365 cloud subscription entitlement may not be exposed locally. Remote support products remain excluded.
 Schema v6: extended.details is null in quick mode, otherwise bounded arrays with coverage flags. Program list is capped at 512 entries and 150 KB of serialized metadata, with explicit truncation. Max export 256 KiB. Previous schema v5 remains supported in TICKETZ. Signed production release and validation on authorized Windows hardware remain separate from QA.

@@ -25,14 +25,14 @@ internal sealed class InventoryForm:Form {
 
     JsonElement capture;string? json;bool busy;
     public InventoryForm() {
-        Text="ARPYNET · Inventory Collector 1.1.2 QA";ClientSize=new Size(1120,750);MinimumSize=new Size(760,540);StartPosition=FormStartPosition.CenterScreen;AutoScaleMode=AutoScaleMode.Dpi;
+        Text="ARPYNET · Inventory Collector 1.1.2";ClientSize=new Size(1120,750);MinimumSize=new Size(760,540);StartPosition=FormStartPosition.CenterScreen;AutoScaleMode=AutoScaleMode.Dpi;
         Font=new Font("Segoe UI",10);BackColor=Surface;ForeColor=Ink;
         var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Margin=new Padding(0)};
         root.RowStyles.Add(new RowStyle(SizeType.Absolute,86));root.RowStyles.Add(new RowStyle(SizeType.Absolute,72));root.RowStyles.Add(new RowStyle(SizeType.Absolute,6));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,34));
         var header=new TableLayoutPanel{Dock=DockStyle.Fill,BackColor=Navy,Padding=new Padding(20,12,20,8),ColumnCount=2,RowCount=2};
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.Controls.Add(new Label{Text="ARPYNET  /  Inventario de equipos",ForeColor=Color.White,Font=new Font("Segoe UI",19,FontStyle.Bold),AutoSize=true},0,0);
-        header.Controls.Add(new Label{Text="Portable 1.1.2 · QA",ForeColor=Color.FromArgb(181,218,247),AutoSize=true,Anchor=AnchorStyles.Right},1,0);
+        header.Controls.Add(new Label{Text="Portable 1.1.2 · Estable",ForeColor=Color.FromArgb(181,218,247),AutoSize=true,Anchor=AnchorStyles.Right},1,0);
         header.Controls.Add(new Label{Text="Captura local  •  Sin instalación  •  Exportación manual a TICKETZ",ForeColor=Color.FromArgb(200,214,228),AutoSize=true},0,1);
         root.Controls.Add(header,0,0);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true,Padding=new Padding(16,12,16,6),BackColor=Color.White};
