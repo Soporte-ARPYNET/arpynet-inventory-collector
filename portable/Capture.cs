@@ -26,7 +26,7 @@ public interface IInventoryRead
 }
 public static class Capture
 {
-    public const string Version="1.1.2-portable";
+    public const string Version="1.1.3-portable";
     static string? Clean(string? s,int max=160) => string.IsNullOrWhiteSpace(s)||s.Trim().Length>max||s.Any(char.IsControl)?null:s.Trim();
     static string? Serial(string? s) {
         s=Clean(s); if(s is null)return null;
@@ -173,7 +173,7 @@ public static class Capture
             updatesAvailable=updates!=null,updates=(updates??[]).Select(x=>Val(x,"HotFixID",16)).OfType<string>().Where(x=>Regex.IsMatch(x,@"^KB\d{4,10}$",RegexOptions.IgnoreCase)).Distinct().Take(128)
         };
     }
-    public static string Build(IInventoryRead source,string hostname,bool full,Guid id,DateTimeOffset capturedAt)
+    public static string Build(IInventoryRead source,string hostname,bool full,Guid id,DateTimeOffset capturedAt,string? oemEnvelope=null)
     {
         var pc=source.Read("Win32_ComputerSystem","Manufacturer,Model,Domain,PartOfDomain,TotalPhysicalMemory,PCSystemType")?.FirstOrDefault();
         var bios=source.Read("Win32_BIOS","SerialNumber,SMBIOSBIOSVersion,ReleaseDate")?.FirstOrDefault();
@@ -229,7 +229,8 @@ public static class Capture
         if(serial is null)warnings.Add("serial_unavailable");if(uuid is null)warnings.Add("uuid_unavailable");if(manufacturer is null)warnings.Add("manufacturer_unavailable");
         var memTotal=Num(os,"TotalVisibleMemorySize",1e12);var memFree=Num(os,"FreePhysicalMemory",1e12);
         var payload=new {
-            schema="arpynet.inventory.capture",schemaVersion=11,collectorVersion=Version,captureId=id,capturedAtUtc=capturedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ",CultureInfo.InvariantCulture),mode=full?"full":"quick",
+            schema="arpynet.inventory.capture",schemaVersion=12,collectorVersion=Version,captureId=id,capturedAtUtc=capturedAt.ToUniversalTime().ToString("yyyy-MM-ddTHH:mm:ss.fffZ",CultureInfo.InvariantCulture),mode=full?"full":"quick",
+            oemLicense=new {status=oemEnvelope==null?"unavailable":"available",envelope=oemEnvelope},
             system=new {hostname=Clean(hostname)??throw new ArgumentException("hostname"),os=Val(os,"Caption")??"Windows",architecture="x64",manufacturer,model=Val(pc,"Model"),productName=Val(product,"Version"),serialNumber=serial,osBuild=Val(os,"BuildNumber"),osVersion=Val(os,"Version"),cpuModel=Val(cpu,"Name"),cpuCores=Int(cpu,"NumberOfCores",4096),cpuThreads=Int(cpu,"NumberOfLogicalProcessors",8192),ramInstalledGiB=Num(pc,"TotalPhysicalMemory",8192,1073741824),
                 disks=mappedDisks,
                 gpuModels=gpu.Select(x=>Val(x,"Name")).OfType<string>().Distinct().Take(2),

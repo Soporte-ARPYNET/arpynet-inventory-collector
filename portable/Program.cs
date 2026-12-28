@@ -25,14 +25,14 @@ internal sealed class InventoryForm:Form {
 
     JsonElement capture;string? json;bool busy;
     public InventoryForm() {
-        Text="ARPYNET · Inventory Collector 1.1.2";ClientSize=new Size(1120,750);MinimumSize=new Size(760,540);StartPosition=FormStartPosition.CenterScreen;AutoScaleMode=AutoScaleMode.Dpi;
+        Text="ARPYNET · Inventory Collector 1.1.3";ClientSize=new Size(1120,750);MinimumSize=new Size(760,540);StartPosition=FormStartPosition.CenterScreen;AutoScaleMode=AutoScaleMode.Dpi;
         Font=new Font("Segoe UI",10);BackColor=Surface;ForeColor=Ink;
         var root=new TableLayoutPanel{Dock=DockStyle.Fill,ColumnCount=1,RowCount=5,Margin=new Padding(0)};
         root.RowStyles.Add(new RowStyle(SizeType.Absolute,86));root.RowStyles.Add(new RowStyle(SizeType.Absolute,72));root.RowStyles.Add(new RowStyle(SizeType.Absolute,6));root.RowStyles.Add(new RowStyle(SizeType.Percent,100));root.RowStyles.Add(new RowStyle(SizeType.Absolute,34));
         var header=new TableLayoutPanel{Dock=DockStyle.Fill,BackColor=Navy,Padding=new Padding(20,12,20,8),ColumnCount=2,RowCount=2};
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent,100));header.ColumnStyles.Add(new ColumnStyle(SizeType.AutoSize));
         header.Controls.Add(new Label{Text="ARPYNET  /  Inventario de equipos",ForeColor=Color.White,Font=new Font("Segoe UI",19,FontStyle.Bold),AutoSize=true},0,0);
-        header.Controls.Add(new Label{Text="Portable 1.1.2 · Estable",ForeColor=Color.FromArgb(181,218,247),AutoSize=true,Anchor=AnchorStyles.Right},1,0);
+        header.Controls.Add(new Label{Text="Portable 1.1.3 · Estable",ForeColor=Color.FromArgb(181,218,247),AutoSize=true,Anchor=AnchorStyles.Right},1,0);
         header.Controls.Add(new Label{Text="Captura local  •  Sin instalación  •  Exportación manual a TICKETZ",ForeColor=Color.FromArgb(200,214,228),AutoSize=true},0,1);
         root.Controls.Add(header,0,0);
         var bar=new FlowLayoutPanel{Dock=DockStyle.Fill,WrapContents=true,Padding=new Padding(16,12,16,6),BackColor=Color.White};
@@ -50,7 +50,7 @@ internal sealed class InventoryForm:Form {
     }
     async Task ShowOem(){
         if(busy)return;
-        if(MessageBox.Show(this,"Consulta local de la clave OEM original del fabricante en este equipo autorizado. No se guarda ni se incorpora al JSON. ¿Mostrarla?","Licencia Windows OEM",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
+        if(MessageBox.Show(this,"Consulta local de la clave OEM de fábrica de este equipo autorizado. ¿Mostrarla?","Licencia Windows OEM",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;
         busy=true;showOem.Enabled=collect.Enabled=false;
         try{
             var key=await Task.Run(()=>new WindowsInventory().ReadOemProductKey());
@@ -77,10 +77,10 @@ internal sealed class InventoryForm:Form {
     static void Add(DataGridView g,params string[] values)=>g.Rows.Add(values.Cast<object>().ToArray());
     static string Activation(JsonElement j)=>Get(j,"status").ValueKind==JsonValueKind.Number?Get(j,"status").GetInt32() switch{0=>"Sin licencia",1=>"Activada",2=>"Periodo de gracia",3=>"Gracia adicional",4=>"Gracia no genuina",5=>"Notificación",6=>"Gracia extendida",_=>"No disponible"}:"No disponible";
     async Task Collect() {
-        if(busy)return;busy=true;collect.Enabled=save.Enabled=mode.Enabled=showOem.Enabled=false;json=null;capture=default;foreach(var g in new[]{overview,hardware,software,licenses,diagnostic,peripherals,network,storage,battery,security})g.Rows.Clear();raw.Clear();progress.Visible=true;summaryLine.Text="Recopilando…";status.Text="Consultando información de Windows…";
+        if(busy)return;if(MessageBox.Show(this,"Recopilación autorizada de este equipo. Cuando Windows informe una clave OEM, se incluirá protegida en el JSON para TICKETZ. ¿Continuar?","Inventario autorizado",MessageBoxButtons.OKCancel,MessageBoxIcon.Information)!=DialogResult.OK)return;busy=true;collect.Enabled=save.Enabled=mode.Enabled=showOem.Enabled=false;json=null;capture=default;foreach(var g in new[]{overview,hardware,software,licenses,diagnostic,peripherals,network,storage,battery,security})g.Rows.Clear();raw.Clear();progress.Visible=true;summaryLine.Text="Recopilando…";status.Text="Consultando información de Windows…";
         var full=mode.SelectedIndex==1;
         try{
-            json=await Task.Run(()=>Arpynet.Portable.Capture.Build(new WindowsInventory(),Environment.MachineName,full,Guid.NewGuid(),DateTimeOffset.UtcNow));
+            json=await Task.Run(()=>{var reader=new WindowsInventory();var id=Guid.NewGuid();var key=reader.ReadOemProductKey();return Arpynet.Portable.Capture.Build(reader,Environment.MachineName,full,id,DateTimeOffset.UtcNow,OemLicenseProtection.Seal(id,key));});
             using var doc=JsonDocument.Parse(json);capture=doc.RootElement.Clone();Populate();save.Enabled=true;status.Text="Captura completa. Revise las secciones y guarde el JSON.";
         }catch(Exception ex){summaryLine.Text="Captura no disponible";status.Text="No se pudo completar: "+ex.GetType().Name;json=null;}
         finally{busy=false;collect.Enabled=mode.Enabled=showOem.Enabled=true;progress.Visible=false;}
@@ -99,7 +99,7 @@ internal sealed class InventoryForm:Form {
             foreach(var g in List(Get(profile,"graphics")))Add(hardware,"Gráficos "+V(g,"name"),"Controlador "+V(g,"driverVersion")+" · "+V(g,"driverDate")+" · Chip "+V(g,"processor")+" · "+V(g,"width")+" × "+V(g,"height")+" · "+Mark(g,"refreshHz"," Hz"));
             foreach(var a in List(Get(profile,"audio")))Add(peripherals,"Audio",V(a,"name"),V(a,"manufacturer")+" · "+V(a,"status"));
             foreach(var b in List(Get(profile,"batteries")))Add(peripherals,"Batería",V(b,"name"),"Química "+V(b,"chemistry")+" · "+Mark(b,"designMilliVolts"," mV")+" · "+V(b,"status"));
-            licenseNote.Text="ID de producto Windows (no es clave): "+V(profile,"windowsProductId")+" · Se muestran solo los caracteres de clave expuestos.";
+            licenseNote.Text="ID de producto Windows (no es clave): "+V(profile,"windowsProductId")+" · Clave OEM protegida para TICKETZ; el estado de activación y los sufijos son independientes.";
         }else licenseNote.Text="Ejecute una captura completa para ver información de licencias.";
         var config=Get(details,"windowsConfiguration");
         foreach(var row in new[]{("Versión Windows (DisplayVersion)",V(config,"displayVersion")),("Edición Windows",V(config,"editionId")),("Tipo de instalación",V(config,"installationType")),("Revisión de compilación (UBR)",V(config,"updateBuildRevision")),("Zona horaria",V(config,"timeZone"))})Add(overview,row.Item1,row.Item2);

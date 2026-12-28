@@ -34,7 +34,7 @@ internal sealed class WindowsInventory:IInventoryRead
         } catch(ManagementException){return null;}catch(UnauthorizedAccessException){return null;}catch(System.Runtime.InteropServices.COMException){return null;}catch(InvalidOperationException){return null;}
     }
     internal string? ReadOemProductKey(){
-        // Explicit on-device view only: never included in routine captures, logs or JSON export.
+        // OEM firmware query; authorized local view or explicitly approved protected capture only.
         var rows=Read("SoftwareLicensingService","OA3xOriginalProductKey");
         var keys=(rows??[]).Select(r=>r.GetValueOrDefault("OA3xOriginalProductKey")).Where(k=>k!=null&&Regex.IsMatch(k,@"^[A-Z0-9]{5}(?:-[A-Z0-9]{5}){4}$",RegexOptions.IgnoreCase)).Distinct(StringComparer.OrdinalIgnoreCase).ToArray();
         return keys.Length==1?keys[0]:null;
